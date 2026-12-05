@@ -1,0 +1,181 @@
+"""Local screening and disposition rules for verified invoices."""
+
+from dataclasses import dataclass
+from decimal import Decimal
+from enum import StrEnum
+import unicodedata
+
+from app.accounting import MINOR_UNIT, compute_totals
+from app.contracts import Invoice
+
+
+class Rule(StrEnum):
+    DUPLICATE = "duplicate"
+    ARITHMETIC = "arithmetic"
+    VAT = "vat"
+
+
+class Decision(StrEnum):
+    DISMISS = "dismiss"
+    EXCLUDE = "exclude"
+    CORRECT = "correct"
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedInvoice:
+    invoice: Invoice
+    document_digest: str
+    supplier_key: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    id: str
+    rule: Rule
+    risk: str
+    invoices: tuple[tuple[str, int], ...]
+    evidence_ids: tuple[str, ...]
+    observed: str
+    expected: str
+    blocks_posting: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Disposition:
+    finding_id: str
+    decision: Decision
+    reviewer: str
+    reason: str
+
+
+def _revision(invoice):
+    return invoice.id, invoice.revision
+
+
+def _finding(rule, items, field, observed, expected, *, blocks=True):
+    revisions = tuple(_revision(item) for item in items)
+    evidence = tuple(dict.fromkeys(link.id for item in items for link in item.evidence))
+    suffix = "/".join(f"{len(key)}:{key}@{revision}" for key, revision in revisions)
+    return Finding(
+        f"{rule}/{suffix}/{field}", rule, "high", revisions, evidence,
+        str(observed), str(expected), blocks,
+    )
+
+
+def _reference(value):
+    return "".join(
+        c for c in unicodedata.normalize("NFKC", value).casefold() if c.isalnum()
+    )
+
+
+def _duplicate_key(record):
+    invoice = record.invoice
+    reference = _reference(invoice.reference or "")
+    if not reference or not record.supplier_key or not invoice.currency or invoice.declared.gross is None:
+        return None
+    return record.supplier_key, reference, invoice.currency, invoice.declared.gross
+
+
+def _difference(rule, invoice, field, observed, expected):
+    if observed is None or expected is None or abs(observed - expected) > MINOR_UNIT:
+        return _finding(rule, (invoice,), field, observed, expected)
+    return None
+
+
+def _amount_findings(invoice):
+    if not invoice.lines:
+        yield _finding(Rule.ARITHMETIC, (invoice,), "lines", "missing", "verified lines")
+        return
+    try:
+        totals = compute_totals(invoice.lines)
+    except ValueError:
+        yield _finding(Rule.VAT, (invoice,), "inputs", "incomplete", "verified tax inputs")
+        return
+
+    declared = invoice.declared
+    comparisons = [
+        (Rule.ARITHMETIC, "net", declared.net, totals.net),
+        (Rule.ARITHMETIC, "gross", declared.gross, totals.gross),
+        (Rule.VAT, "vat", declared.vat, totals.vat),
+    ]
+    for line in invoice.lines:
+        calculated = compute_totals((line,))
+        comparisons.extend((
+            (Rule.ARITHMETIC, f"line/{line.id}/net", line.net, calculated.net),
+            (Rule.ARITHMETIC, f"line/{line.id}/gross", line.gross, calculated.gross),
+            (Rule.VAT, f"line/{line.id}/vat", line.vat, calculated.vat),
+        ))
+    observed_rates = {item.rate: item.value for item in declared.vat_by_rate}
+    expected_rates = {item.rate: item.value for item in totals.vat_by_rate}
+    comparisons.extend(
+        (Rule.VAT, f"rate/{rate}", observed_rates.get(rate), expected_rates.get(rate))
+        for rate in sorted(observed_rates.keys() | expected_rates.keys())
+    )
+    for rule, field, observed, expected in comparisons:
+        finding = _difference(rule, invoice, field, observed, expected)
+        if finding is not None:
+            yield finding
+
+
+def screen(records, *, client_id, case_id, history=()):
+    """Screen complete current revisions and compare against same-client history."""
+    current = tuple(records)
+    if any((item.invoice.client_id, item.invoice.case_id) != (client_id, case_id) for item in current):
+        raise ValueError("Current invoice belongs to another case")
+    revisions = [_revision(item.invoice) for item in current]
+    if len({key for key, _ in revisions}) != len(revisions):
+        raise ValueError("Expected one current revision for each invoice")
+
+    seen_digests = {}
+    seen_keys = {}
+    for item in history:
+        if item.invoice.client_id == client_id and item.invoice.case_id != case_id:
+            if item.document_digest:
+                seen_digests.setdefault(item.document_digest, item.invoice)
+            key = _duplicate_key(item)
+            if key is not None:
+                seen_keys.setdefault(key, item.invoice)
+
+    findings = []
+    for item in current:
+        invoice = item.invoice
+        key = _duplicate_key(item)
+        prior = seen_digests.get(item.document_digest)
+        match_type = "document digest"
+        if prior is None and key is not None:
+            prior = seen_keys.get(key)
+            match_type = "supplier, reference, currency, gross"
+        if prior is not None:
+            findings.append(_finding(
+                Rule.DUPLICATE, (invoice, prior), "duplicate", match_type, "unique invoice", blocks=False,
+            ))
+        if item.document_digest:
+            seen_digests.setdefault(item.document_digest, invoice)
+        if key is not None:
+            seen_keys.setdefault(key, invoice)
+        findings.extend(_amount_findings(invoice))
+    return tuple(findings)
+
+
+def posting_exclusions(findings, dispositions):
+    """Return excluded revisions once every finding has a valid disposition."""
+    findings = tuple(findings)
+    decisions = {}
+    for disposition in dispositions:
+        if disposition.finding_id in decisions or not disposition.reviewer.strip() or not disposition.reason.strip():
+            raise ValueError("Each finding requires one reviewer and reason")
+        decisions[disposition.finding_id] = disposition.decision
+    if decisions.keys() != {finding.id for finding in findings}:
+        raise ValueError("Every current finding needs a disposition")
+    excluded = set()
+    for finding in findings:
+        decision = decisions[finding.id]
+        if decision is Decision.CORRECT:
+            raise ValueError("A correction requires verification and fresh screening")
+        if decision is Decision.EXCLUDE:
+            excluded.add(finding.invoices[0])
+        elif decision is not Decision.DISMISS:
+            raise ValueError("Unsupported disposition")
+    if any(finding.blocks_posting and finding.invoices[0] not in excluded for finding in findings):
+        raise ValueError("An inconsistent invoice must be corrected or excluded")
+    return frozenset(excluded)
