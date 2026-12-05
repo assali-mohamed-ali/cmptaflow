@@ -1,0 +1,33 @@
+name: Document validation
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - feature/11-document-adapters
+
+permissions:
+  contents: read
+
+jobs:
+  document-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Install real OCR and PDF runtimes
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
+          tesseract --version
+          tesseract --list-langs
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements-documents.txt -r requirements-privacy.txt
+      - name: Run tests with live OCR required
+        env:
+          COMPTAFLOW_REQUIRE_LIVE_OCR: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: .venv/bin/python -m unittest discover -s tests -v
