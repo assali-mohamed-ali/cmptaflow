@@ -1,0 +1,15 @@
+{
+  "type": "invoice",
+  "direction": "purchase",
+  "reference": "DEMO-PURCHASE-001",
+  "issued_on": "2026-12-01",
+  "currency": "TND",
+  "supplier": {"name": "Synthetic Paper Supplier", "fiscal_id": "DEMO-FISCAL-PURCHASE"},
+  "customer": {"name": "Synthetic Demo Client"},
+  "lines": [
+    {"description": "Synthetic stationery", "quantity": "1", "unit_price": "100.000",
+     "discount": "0.000", "net": "100.000", "vat_rate": "19", "vat": "19.000", "gross": "119.000"}
+  ],
+  "totals": {"net": "100.000", "vat": "19.000", "gross": "119.000",
+             "vat_by_rate": [{"rate": "19", "value": "19.000"}]}
+}
