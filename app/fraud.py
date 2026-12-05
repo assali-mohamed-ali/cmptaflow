@@ -13,6 +13,10 @@ class Rule(StrEnum):
     DUPLICATE = "duplicate"
     ARITHMETIC = "arithmetic"
     VAT = "vat"
+    NEAR_DUPLICATE = "near_duplicate"
+    ABNORMAL_AMOUNT = "abnormal_amount"
+    SUPPLIER_BEHAVIOR = "supplier_behavior"
+    BANK_CHANGE = "bank_change"
 
 
 class Decision(StrEnum):
