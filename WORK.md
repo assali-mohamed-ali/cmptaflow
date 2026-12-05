@@ -26,4 +26,6 @@ Update this file in each pull request that changes the status of a backlog item 
 
 The shared contracts and TND accounting oracle are implemented in [PR #17](https://github.com/assali-mohamed-ali/cmptaflow/pull/17). The merged component changes cover JSON intake, revision verification, privacy projection, fraud screening and history, and analysis validation.
 
-The combined code passed 29 local tests using `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests`. Live models, OCR, browser flows, and end-to-end acceptance still require verification.
+The combined code passed 30 local tests using `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests`. Live models, OCR, browser flows, and end-to-end acceptance still require verification.
+
+The offline invoice smoke test runs JSON intake, correction, exact-revision approval, duplicate disposition, request freezing, and response validation together. It uses a synthetic model response and verifies six postings, TND 357.000 on each side, and TND 100.000 invoice profit. Use opaque document IDs because the conservative canary scan can reject IDs that match fixed request text.
