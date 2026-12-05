@@ -1,0 +1,23 @@
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+Failed to create stream fd: Operation not permitted
+{
+  "currency": "TND",
+  "policy": "demo-tnd-v1",
+  "invoices": [
+    {"id": "purchase-a", "direction": "purchase", "net": "100.000", "vat": "19.000", "gross": "119.000", "disposition": "post"},
+    {"id": "sale-a", "direction": "sale", "net": "200.000", "vat": "38.000", "gross": "238.000", "disposition": "post"},
+    {"id": "purchase-duplicate", "direction": "purchase", "net": "100.000", "vat": "19.000", "gross": "119.000", "disposition": "exclude_duplicate"}
+  ],
+  "expected_postings": [
+    ["purchase-a", "607", "100.000", "0.000"],
+    ["purchase-a", "4456", "19.000", "0.000"],
+    ["purchase-a", "401", "0.000", "119.000"],
+    ["sale-a", "411", "238.000", "0.000"],
+    ["sale-a", "707", "0.000", "200.000"],
+    ["sale-a", "4457", "0.000", "38.000"]
+  ],
+  "expected_debits": "357.000",
+  "expected_credits": "357.000",
+  "expected_profit": "100.000"
+}
