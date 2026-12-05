@@ -1,6 +1,3 @@
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
 """Deterministic fixture policy for TND invoice-derived postings."""
 
 from decimal import Decimal, ROUND_HALF_UP, localcontext

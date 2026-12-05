@@ -1,6 +1,3 @@
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
-Failed to create stream fd: Operation not permitted
 """Typed boundaries shared by ingestion, analysis, approvals, and reports."""
 
 from dataclasses import dataclass
