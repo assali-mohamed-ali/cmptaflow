@@ -1,0 +1,67 @@
+"""Rehearse the local coordinator with an isolated synthetic database."""
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Thread
+from wsgiref.simple_server import WSGIRequestHandler, make_server
+
+from openpyxl import load_workbook
+
+from app.web import WorkspaceServer, make_app
+from app.workflow import Workflow
+from scripts.render_invoice_fixtures import generate
+
+
+class QuietRequests(WSGIRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", type=Path, required=True, help="Chrome or Chromium executable")
+    parser.add_argument("--output", type=Path, default=Path("data/browser-acceptance"))
+    args = parser.parse_args()
+    destination = args.output.resolve()
+    destination.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination) as directory:
+        scratch = Path(directory)
+        generate(scratch / "fixtures")
+        workflow = Workflow(scratch / "acceptance.sqlite", os.urandom(32))
+        reviewer = workflow.provision(client_id="synthetic-demo", actor="simulated reviewer", role="reviewer")
+        with make_server("127.0.0.1", 0, make_app(workflow), WorkspaceServer, QuietRequests) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                subprocess.run(
+                    ["node", str(Path(__file__).with_name("browser-acceptance.cjs").resolve())],
+                    env=os.environ | {
+                        "DEMO_REVIEWER": reviewer, "DEMO_BROWSER": str(args.browser.resolve()),
+                        "DEMO_URL": f"http://127.0.0.1:{server.server_port}",
+                        "DEMO_SCRATCH": directory, "DEMO_FIXTURES": str(scratch / "fixtures"),
+                    },
+                    timeout=240, check=True,
+                )
+            finally:
+                server.shutdown()
+        workbook_file = scratch / "agent-rehearsal.xlsx"
+        workbook = load_workbook(workbook_file, read_only=True)
+        try:
+            overview = dict(workbook["Overview"].values)
+            if len(workbook.sheetnames) != 7 or (
+                overview["total_debits"], overview["total_credits"], overview["invoice_profit"]
+            ) != (357, 357, 100):
+                raise ValueError("The downloaded report does not match the accounting oracle")
+            if any(cell.data_type == "f" for sheet in workbook for row in sheet for cell in row):
+                raise ValueError("The downloaded report contains a formula")
+        finally:
+            workbook.close()
+        workbook_file.replace(destination / workbook_file.name)
+        print("Workbook verified against the synthetic TND oracle.", flush=True)
+
+
+if __name__ == "__main__":
+    main()

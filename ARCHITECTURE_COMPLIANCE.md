@@ -1,6 +1,6 @@
 # ComptaFlow architecture and acceptance
 
-Audit date 2026-12-06, Africa/Tunis. Baseline GitHub main `be389d5`. Changes and verification use the local `architecture/local-acceptance` branch and synthetic fixtures. API routes below are relative to `/api/cases/{case_id}` unless specified.
+Audit date 2026-12-06, Africa/Tunis. Starting branch and main were at `c314b0a`. The prior `be389d5` tree supplies the encrypted database migration fixture. Verification uses synthetic data. API routes below are relative to `/api/cases/{case_id}` unless specified.
 
 ## Architecture
 
@@ -28,8 +28,9 @@ flowchart TD
 
 | Requirement | Implementation | API | Frontend | Automated test | Live or manual evidence | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| Request, plan, documents and clarification | `local_agent.plan/TOOLS`, `ingestion.plan_intake`, `Workflow.create_case/snapshot` | `POST /api/cases`, `GET /`, `GET /plan` | Case form, missing roles, clarification | `LocalAgentTests.test_plan_requests_missing_role_and_uses_local_default`, `WorkflowTests.test_browser_api_upload_and_reviewer_route` | Chromium created a case and attached missing roles. Model-independent coordinator exposes a read-only contract registry. Autonomous multi-tool planning remains unverified and the browser keeps human-driven stage navigation. | PARTIAL |
-| Deterministic extraction and normalization | `Workflow.upload_document`, `document_formats.extract/decode`, `document_adapters.ingest_document`, `xml_ingestion.ingest_xml` | `POST /documents`, `GET /invoices/{id}`, `GET /invoices/{id}/page/{n}` | Upload control, source comparison, page highlighting | `test_document_formats`, `test_document_adapters`, `test_xml_ingestion` | Browser uploads reached review for JSON, ComptaFlow XML, UBL/TEIF-style fixture, CII, native PDF, scanned PDF, PNG, and French JPEG. Visual sources opened as PNG previews. | PASS |
+| Request, plan, documents and clarification | `Agent`, `assess_intake`, `choose_action`, `Workflow.create_case/snapshot` | `POST /api/cases`, `/agent`, `GET /plan` | Local intake option, pause and resume, plan and trace | `test_agent`, `test_local_agent` | Live Qwen classified intake and selected separate JSON and scanned-PDF tools through Chromium. It requested missing documents and advanced the authorized case through review, analysis and export. | PASS |
+| Executable coordinator and authorization | `Agent._build`, `choose_parser`, authorized `Workflow` methods | `/agent`, existing scoped actions | Agent status and normal human controls | `AgentTests.test_cross_client_and_model_approval_bypass_are_rejected`, concurrency and restart tests | The graph executes only stage-allowed operations. Several of the twenty capabilities are coupled inside one backend operation, including tokenization/screening and restoration/workbook generation. The registry still describes those as individual capabilities. | PARTIAL |
+| Deterministic extraction and normalization | `Workflow.upload_document`, `document_formats.ingest_document`, `document_adapters.ingest_document`, `xml_ingestion.ingest_xml` | `POST /documents`, `GET /invoices/{id}`, `GET /invoices/{id}/page/{n}` | Upload, source comparison and page highlighting | `test_document_formats`, `test_document_adapters`, `test_xml_ingestion` | JSON, ComptaFlow XML, UBL/TEIF-style, CII, native PDF, scanned PDF, PNG and French JPEG reached browser review. Arabic totals, numeral normalization and multiple numbered lines passed tests using synthetic extracted rows. Arbitrary Arabic layouts are outside that evidence. | PASS |
 | Local LLM assistance | `local_agent.propose`, `Workflow.suggest_correction` | `POST /invoices/{id}/suggest` | Reviewer-only source candidate button | `LocalAgentTests.test_candidate_requires_exact_visible_value_and_does_not_edit` | Live Ollama returned the exact value and evidence for a seeded uncertain synthetic field. The end-to-end browser candidate test on a naturally ambiguous uploaded scan remains unverified. | PARTIAL |
 | Human correction and exact invoice approval | `Workflow.inspect_invoice/correct_invoice/approve_invoice/complete_verification` | Invoice detail, `/correct`, `/approve`, `POST /verify` | Side-by-side source and revision review | `WorkflowTests.test_restart_scope_encryption_and_approval_invalidation` | Chromium corrected a source reference and reapproved the changed revision before continuing. | PASS |
 | Local mapping before identity-dependent fraud | `privacy.local_identity_map`, `Workflow.screen_fraud/complete_fraud_review`, `fraud_history.screen_history` | `/fraud`, `/fraud/disposition`, `/fraud/complete` | Fraud evidence and dispositions | `WorkflowTests.test_screening_loads_verified_history_from_the_same_client`, `test_fraud_history`, restoration ordering test | Local browser traversed the stage. Automated tests exercise findings, same-client history, and persisted exclusions. | PASS |
@@ -39,6 +40,8 @@ flowchart TD
 | Independent result and accounting validation | `analysis_validation.validate_result`, `accounting.compute_totals/post_invoice`, `reports.build_workbook` | `POST /analysis/run`, `POST /workbook` | Analysis status, workbook preview | `test_analysis_validation`, `test_contracts`, `test_invoice_smoke` | Browser downloaded a workbook after live local validation. Financial statements remain provisional. | PASS |
 | Individually authorized restoration | `Workflow.approve_analysis/prepare_workbook`, `privacy.identity_fields` | `POST /analysis/approve`, `POST /workbook` | Separate choices for reference, supplier/customer names and fiscal IDs | `test_restoration_is_individually_authorized_and_local` | Browser restored the selected reference. Tests verified that selecting a supplier name leaves reference, customer name and fiscal IDs out, and that bank restoration is rejected. | PASS |
 | Exact workbook approval, release and download | `Workflow.approve_workbook/release_workbook/download_workbook` | `/workbook/approve`, `/workbook/release`, `/workbook/download` | Preview, approve, release and download | `test_model_modes_reservation_retry_and_digest_bound_workbook`, `test_modified_encrypted_workbook_is_rejected_after_release` | Chromium downloaded the approved workbook after both gates. | PASS |
+| Versioned storage and checkpoints | `Workflow.__init__/prepare_privacy`, `EncryptedCheckpoint`, `Agent.advance` | `/agent`, existing workflow routes | Restored coordinator status | `test_migration`, `test_agent` | A database generated with actual `be389d5` code migrated to schema version 2 with encrypted document bytes unchanged. Recovery reconstructed the revision-bound map. Checkpoint restart and concurrent run exclusion passed automated tests. | PASS |
+| Linux lifecycle and CI | `scripts/*-local.sh`, `document-validation.yml` | `GET /health` | Loopback workspace | Bash syntax, workflow suite, live OCR checks | Bash syntax passed. WSL access was denied on the Windows host, so Linux setup/start/stop were not exercised end to end here. | PARTIAL |
 
 ## Negative acceptance and regression
 
@@ -54,6 +57,49 @@ flowchart TD
 | Formula-like cell content and workbook tampering | Workbook tests preserved formula-like content as text and rejected modified ciphertext after approval and release. |
 | Encrypted restart persistence | Reopened cases retained correction history and valid approvals. Tests checked that selected raw values and session tokens were absent from database bytes. |
 
-**Regression**: 68 tests passed with `COMPTAFLOW_REQUIRE_LIVE_OCR=1`, Poppler and Tesseract enabled. The synthetic Chromium run took 17.2 seconds including the eight format uploads and live local Excel release. Groq remained blocked by HTTP 403.
+**Acceptance**: Both requested regression commands passed all 76 tests on Windows with Poppler 26.09.0 and Tesseract 5.5.3. The Chromium coordinator rehearsal used a scanned purchase PDF, a sales JSON invoice, real Ollama and simulated reviewer clicks. It reached the approved seven-sheet download after the invoice, privacy, provider, restoration, report and release gates. A second rehearsal uploaded and inspected all eight fixture variants. Groq remained blocked by HTTP 403.
 
-**Remaining architecture work**: The tool registry describes typed operations but does not expose a free-running model tool executor. Intake uses deterministic request interpretation and a local-mode recommendation. Source candidates are limited to evidence-backed values in supported visual layouts. The two raster parser implementations still coexist and require a future consolidation if all historic labelled layouts must be accepted by the same browser path.
+**Remaining architecture work**: The bounded graph exposes stage-specific actions. Some contract entries remain grouped behind a single backend command. Source candidates are limited to evidence-backed visible values. The web path uses one ingestion entry point and currently retains a separate legacy raster helper for older callers. The bundled privacy implementation is structured local minimization, separate from the standalone GLiNER service described in the earlier API guide.
+
+## Agent, tools and approvals
+
+```mermaid
+flowchart LR
+  Read[Read authorized case] --> Choose[Ollama selects typed action]
+  Choose --> Check[Recheck case version and allowed action]
+  Check --> Act[Execute existing scoped command]
+  Act --> Observe[Observe and audit result]
+  Observe --> Read
+  Act --> Wait[Persist approval interrupt]
+  Wait --> Resume[Reviewer records decision and resumes]
+  Resume --> Read
+```
+
+## Extraction and trust boundary
+
+```mermaid
+flowchart LR
+  File[Original file] --> Route[Verify signature and select parser]
+  Route --> Native[JSON XML or PDF text extraction]
+  Route --> OCR[Local raster OCR]
+  Native --> Evidence[Typed invoice and source anchors]
+  OCR --> Evidence
+  Evidence --> Candidate[Optional local evidence candidate]
+  Candidate --> Human[Human accepts or corrects exact revision]
+  Evidence --> Human
+```
+
+```mermaid
+flowchart LR
+  Map[Encrypted local mapping] --> Fraud[Local fraud decisions]
+  Fraud --> Envelope[Minimized case envelope]
+  Envelope --> Approval[Exact digest and destination approval]
+  Approval --> Ollama[Loopback Ollama]
+  Approval --> Groq[Explicit reviewer send to Groq]
+  Ollama --> Validate[Independent validation]
+  Groq --> Validate
+  Map --> Restore[Restore selected fields locally]
+  Validate --> Restore
+  Restore --> Export[Seven-sheet provisional workbook]
+  Export --> Release[Review and exact workbook release]
+```

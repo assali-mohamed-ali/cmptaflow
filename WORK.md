@@ -25,11 +25,12 @@ The shared contracts and TND accounting oracle are implemented in [PR #17](https
 | #11, #15, #16 | JSON, both XML fixtures, a native PDF, a scanned PDF, a PNG and a second-layout French JPEG reached review. The French OCR correction preserved its original page and bounding box. |
 | #12 | The same-client workflow loaded verified history from an earlier case. The history rule unit tests cover insufficient history and evidence. |
 
-The architecture acceptance branch passed 68 automated tests on Windows with
-Python 3.12.10 and live OCR required. The live Chromium rehearsal took 17.2
-seconds and covered eight fixture variants and the approved Ollama-to-Excel
-workflow. See [the architecture compliance report](ARCHITECTURE_COMPLIANCE.md)
-for traceability, negative test evidence and outstanding checks.
+The architecture acceptance branch adds an encrypted, resumable LangGraph
+coordinator. The live browser rehearsal selected scanned-PDF and JSON extraction
+tools with Ollama and reached the approved Excel download. A database built
+with the earlier main commit migrated without changing encrypted document
+bytes. See [the architecture compliance report](ARCHITECTURE_COMPLIANCE.md) for
+traceability, test evidence and outstanding checks.
 
 The demo workspace runs with `python -m app.web serve` after provisioning a
 client and an accountant session; see the README for the key setup. The

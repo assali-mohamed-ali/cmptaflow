@@ -4,6 +4,20 @@ A local-first invoice analysis workflow for INSIGHT 2.0.
 
 ## Run the local workspace
 
+### Linux setup
+
+On a Debian or Ubuntu system with Python 3.12, run `bash scripts/setup-local.sh`.
+It installs the Python and OCR dependencies and preserves the existing storage key.
+Install and start Ollama using its official Linux instructions if it is absent.
+Use `bash scripts/start-local.sh`, `bash scripts/check-local.sh` and
+`bash scripts/stop-local.sh` to operate the loopback-only workspace. The stop
+script checks the process identity and leaves Ollama running. Keep
+`data/storage.key` private and back it up separately from the encrypted database.
+For an existing database, supply its current key as `COMPTAFLOW_STORAGE_KEY`
+before the first setup.
+
+### Windows setup
+
 Run from the repository root using Python 3.12.10. Set `COMPTAFLOW_STORAGE_KEY`
 to a base64-encoded 32-byte key. Keep the same key when restarting against the
 same database and store it separately from the repository. For a new synthetic
@@ -60,6 +74,42 @@ and supporting ledgers are outside the demo.
 ```powershell
 python -m unittest discover -s tests
 ```
+
+Set `COMPTAFLOW_REQUIRE_LIVE_OCR=1` with Poppler and English Tesseract data
+available for mandatory OCR integration tests. The Linux CI job installs French
+and Arabic data as well and checks all three packs.
+
+To rehearse the synthetic browser flow, install `playwright-core@1.65.2`
+with Node.js and make the installation available on `NODE_PATH`. Run
+`python -m scripts.run_browser_acceptance --browser /path/to/chromium` with
+Ollama and Tesseract running or installed locally. The script uses an isolated
+case, simulated reviewer clicks and a verified seven-sheet workbook under
+`data/browser-acceptance`.
+
+## Local coordinator
+
+Select **Interpret the request with local Ollama** for model-assisted intake.
+On upload, **Let Ollama select the extraction tool** sends the detected file
+format to the local model. The backend compares the selected action with the
+signature before parsing. Supported XML includes ComptaFlow, UBL/TEIF-style and
+CII. Visual invoice layouts support labeled French and Arabic totals, decimal
+commas and numbered lines. Review each source before approving it.
+
+A reviewer can select a provider and click **Run or resume coordinator**. It
+chooses permitted actions through a bounded LangGraph loop and persists the
+checkpoint locally with authenticated encryption. The browser lists pending
+decisions and tool outcomes. Approve each required artifact through its normal
+review control and then resume. Local dispatch may run after exact approval.
+Cloud dispatch still requires the separate **Send approved request** action and
+a project key. The provider gateway sends the frozen bytes after checking the
+recorded approvals, destination and privacy scan.
+
+The tool registry is visible at the case plan endpoint. The model can select
+only actions allowed at the current stage. Invoice, privacy, model, restoration
+and workbook approvals are reviewer actions. A source candidate is a proposal
+linked to evidence and has no effect until the reviewer saves and verifies it.
+Run the coordinator locally with synthetic inputs. Cloud access and remaining
+acceptance limits are recorded in [the compliance report](ARCHITECTURE_COMPLIANCE.md).
 
 Set `COMPTAFLOW_REQUIRE_LIVE_OCR=1` to require the live OCR test.
 
