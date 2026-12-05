@@ -33,6 +33,8 @@ T15 adds bounded UBL/TEIF and UN/CEFACT CII normalization with profile-specific 
 
 ## T11 adapter verification
 
-The adapter tests use real Poppler PDF extraction and rendering and Pillow image decoding. Local tests use synthetic Tesseract TSV. The hosted job also runs the three raster formats through real Tesseract. The labelled PDF and image profile uses one field per line, for example `direction: purchase` and `lines.0.gross: 119.000`. The XML v1 profile is illustrated by [purchase-invoice.xml](fixtures/purchase-invoice.xml). Runtime dependencies are Poppler (`pdfinfo`, `pdftotext`, `pdftocairo`), Tesseract with the chosen OCR languages, and Pillow.
+The adapter tests use real Poppler PDF extraction and rendering, Pillow image decoding, and both synthetic TSV and live Tesseract output. The labelled PDF and image profile uses one field per line, for example `direction: purchase` and `lines.0.gross: 119.000`. The XML v1 profile is illustrated by [purchase-invoice.xml](fixtures/purchase-invoice.xml). Runtime dependencies are Poppler (`pdfinfo`, `pdftotext`, `pdftocairo`), Tesseract with the chosen OCR languages, and Pillow.
 
 Live OCR is mandatory in the document validation workflow. [The branch validation job](https://github.com/assali-mohamed-ali/cmptaflow/actions/runs/47571492650) ran real OCR for PNG, JPEG, and scanned PDF using Tesseract 5.3.4 and English language data.
+
+The integration of PRs #24–#27 passed all 53 local tests on Windows with Python 3.12.10, Poppler 26.09.0 and Tesseract 5.5.3 with English data. `COMPTAFLOW_REQUIRE_LIVE_OCR=1` required the real raster tests.

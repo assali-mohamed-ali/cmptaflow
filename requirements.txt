@@ -1,0 +1,3 @@
+-r requirements-privacy.txt
+-r requirements-documents.txt
+-r requirements-ingestion.txt

@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -80,19 +81,19 @@ class StoreTests(unittest.TestCase):
         ).state, State.WAITING_FOR_VERIFICATION)
 
     def test_audit_failure_rolls_back_state_and_command(self):
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("""CREATE TRIGGER break_audit BEFORE INSERT ON audit
                 BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END""")
         with self.assertRaises(sqlite3.IntegrityError):
             self.store.start_extraction(*self.credentials, self.case.id, 1, "extract")
         self.assertEqual(self.store.get_case(self.session.token, self.case.id), self.case)
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("DROP TRIGGER break_audit")
         self.assertEqual(self.store.start_extraction(*self.credentials, self.case.id, 1, "extract").version, 2)
 
     def test_swapping_ciphertexts_between_cases_fails_authentication(self):
         second = self.store.create_case(*self.credentials, "client-a", b"second", case_id=str(uuid4()))
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute(
                 "UPDATE artifacts SET ciphertext = (SELECT ciphertext FROM artifacts WHERE case_id = ?) WHERE case_id = ?",
                 (second.id, self.case.id),

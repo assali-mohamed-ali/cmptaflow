@@ -101,6 +101,15 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(line.source.method, "xml")
         self.assertEqual(adapters.source_preview(source).media_type, "text/plain; charset=utf-8")
 
+    def test_ubl_and_cii_use_the_document_entry_point(self):
+        for filename, namespace in (("ubl-invoice.xml", "ubl"), ("cii-invoice.xml", "cii")):
+            with self.subTest(filename=filename):
+                data = XML_FIXTURE.with_name(filename).read_bytes()
+                invoice = adapters.ingest_document(data, expected_role=Direction.PURCHASE, **self.scope)
+                self.assertEqual(invoice.declared.gross, Decimal("3784.200"))
+                reference = next(item for item in invoice.evidence if item.field == "/reference")
+                self.assertTrue(reference.source.path.startswith(f"{namespace}:"))
+
     @unittest.skipUnless(POPPLER, "Poppler tools unavailable")
     def test_real_text_pdf_and_preview(self):
         source = text_pdf(self.lines)
@@ -139,7 +148,8 @@ class AdapterTests(unittest.TestCase):
             if os.environ.get("COMPTAFLOW_REQUIRE_LIVE_OCR") == "1":
                 self.fail("Live OCR requires Tesseract and Poppler")
             self.skipTest("Install Tesseract and Poppler to run live OCR")
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 30)
+        font_name = "cour.ttf" if os.name == "nt" else "DejaVuSansMono.ttf"
+        font = ImageFont.truetype(font_name, 30)
         rows = (
             "type: invoice",
             "direction: purchase",

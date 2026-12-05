@@ -7,9 +7,9 @@ from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import re
-import selectors
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
 from time import monotonic
 from xml.etree import ElementTree
 
@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 
 from app.contracts import Invoice, Observation, Source
 from app.ingestion import IntakeError, ingest_json
+from app.xml_ingestion import _normalize_xml, _parse_xml
 
 MAX_UPLOAD = 5 * 1024 * 1024
 MAX_PAGES = 8
@@ -73,19 +74,29 @@ def _run(args, *, timeout=15):
         raise DependencyUnavailable(f"Install the local {args[0]} tool to process this source") from error
     deadline = monotonic() + timeout
     output = bytearray()
+    finished = Event()
+    failure = []
+
+    def read_stdout():
+        try:
+            with process.stdout:
+                while block := process.stdout.read1(min(65536, MAX_OUTPUT + 1 - len(output))):
+                    output.extend(block)
+                    if len(output) > MAX_OUTPUT:
+                        failure.append("Local document output exceeded its size limit")
+                        return
+        except OSError:
+            failure.append("The local tool could not read this document")
+        finally:
+            finished.set()
+
+    # Windows selectors cannot monitor subprocess pipes.
+    Thread(target=read_stdout, daemon=True).start()
     try:
-        with selectors.DefaultSelector() as selector:
-            selector.register(process.stdout, selectors.EVENT_READ)
-            while True:
-                remaining = deadline - monotonic()
-                if remaining <= 0 or not selector.select(remaining):
-                    raise IntakeError("Local document processing timed out")
-                block = process.stdout.read1(65536)
-                if not block:
-                    break
-                output.extend(block)
-                if len(output) > MAX_OUTPUT:
-                    raise IntakeError("Local document output exceeded its size limit")
+        if not finished.wait(max(0, deadline - monotonic())):
+            raise IntakeError("Local document processing timed out")
+        if failure:
+            raise IntakeError(failure[0])
         if process.wait(timeout=max(0.001, deadline - monotonic())):
             raise IntakeError("The local tool could not read this document")
         return bytes(output)
@@ -95,7 +106,6 @@ def _run(args, *, timeout=15):
         if process.poll() is None:
             process.kill()
         process.wait()
-        process.stdout.close()
 
 
 def _image(data, kind):
@@ -226,15 +236,8 @@ def _text_document(lines):
     return document, origins
 
 
-def _xml_document(data):
-    try:
-        text = data.decode("utf-8")
-        if "<!" in text:
-            raise IntakeError("XML declarations for entities, DTDs, and markup sections are unsupported")
-        root = ElementTree.fromstring(text)
-    except (UnicodeError, ElementTree.ParseError) as error:
-        raise IntakeError("Provide valid UTF-8 invoice XML") from error
-    if root.tag != "invoice" or root.attrib != {"version": "1"}:
+def _xml_document(root):
+    if root.attrib != {"version": "1"}:
         raise IntakeError("Expected the supported invoice XML profile, version 1")
     origins = {"/type": "/invoice"}
 
@@ -298,7 +301,12 @@ def ingest_document(data, *, case_id, client_id, document_id, expected_role=None
     if kind == "json":
         return ingest_json(data, **scope)
     if kind == "xml":
-        document, origins = _xml_document(data)
+        root = _parse_xml(data)
+        if root.tag != "invoice":
+            return _normalize_xml(root, **scope)
+        if b"<!" in data:
+            raise IntakeError("XML declarations for entities, DTDs, and markup sections are unsupported")
+        document, origins = _xml_document(root)
     elif kind == "pdf":
         lines = []
         with TemporaryDirectory(prefix="comptaflow-pdf-") as directory:

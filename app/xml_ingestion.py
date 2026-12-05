@@ -412,13 +412,7 @@ class _CiiProfile:
 _PROFILES = (_UblProfile(), _CiiProfile())
 
 
-def ingest_xml(data, *, case_id, client_id, document_id, expected_role=None):
-    """Normalize a bounded UBL/TEIF or CII XML invoice.
-
-    The upload slot determines whether the invoice is a purchase or sale; XML
-    profiles carry no consistent direction field. Unsafe XML (DTD, entities,
-    oversized documents, deep nesting) is rejected before normalization.
-    """
+def _parse_xml(data):
 
     if type(data) is not bytes or not 0 < len(data) <= MAX_XML_BYTES:
         raise IntakeError("Provide an XML document of at most 1 MiB")
@@ -427,6 +421,10 @@ def ingest_xml(data, *, case_id, client_id, document_id, expected_role=None):
     except (DefusedXmlException, ParseError, UnicodeError, ValueError, RecursionError) as error:
         raise IntakeError("The document must contain safe XML without DTD or entities") from error
     _bounded(root)
+    return root
+
+
+def _normalize_xml(root, *, case_id, client_id, document_id, expected_role=None):
     profile = next((candidate for candidate in _PROFILES if candidate.matches(root)), None)
     if profile is None:
         raise IntakeError("Provide a supported UBL or CII XML invoice")
@@ -441,3 +439,11 @@ def ingest_xml(data, *, case_id, client_id, document_id, expected_role=None):
         raise
     except (TypeError, ValueError) as error:
         raise IntakeError("Check the XML invoice values") from error
+
+
+def ingest_xml(data, *, case_id, client_id, document_id, expected_role=None):
+    """Normalize a bounded UBL/TEIF or CII invoice using the chosen upload role."""
+    return _normalize_xml(
+        _parse_xml(data), case_id=case_id, client_id=client_id, document_id=document_id,
+        expected_role=expected_role,
+    )
