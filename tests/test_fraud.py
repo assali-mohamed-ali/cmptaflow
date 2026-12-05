@@ -1,0 +1,79 @@
+from dataclasses import replace
+from decimal import Decimal
+import unittest
+
+from app.accounting import compute_totals, post_invoice
+from app.contracts import Direction, Evidence, Invoice, InvoiceLine, Observation, Source
+from app.fraud import Decision, Disposition, Rule, VerifiedInvoice, posting_exclusions, screen
+
+
+def record(key, case="case", client="client", *, direction=Direction.PURCHASE):
+    net = Decimal("100.000") if direction == Direction.PURCHASE else Decimal("200.000")
+    vat = net * Decimal(".19")
+    line = InvoiceLine("line", None, Decimal(1), net, None, net, Decimal(19), vat, net + vat)
+    source = Source(case, key, "json", path="/total")
+    evidence = Evidence(f"e-{key}", "gross", source, Observation.OBSERVED)
+    invoice = Invoice(
+        1, key, 1, case, client, key, direction, f"REF-{key}", None, "TND",
+        None, None, (line,), compute_totals((line,)), (evidence,),
+    )
+    return VerifiedInvoice(invoice, f"hash-{key}", "supplier")
+
+
+class FraudTests(unittest.TestCase):
+    def test_duplicate_exclusion_preserves_both_sources_and_reconciles_ledger(self):
+        purchase = record("purchase")
+        sale = record("sale", direction=Direction.SALE)
+        duplicate = replace(record("duplicate"), document_digest=purchase.document_digest)
+        records = (purchase, sale, duplicate)
+        findings = screen(records, client_id="client", case_id="case")
+        self.assertEqual(len(findings), 1)
+        finding = findings[0]
+        self.assertEqual(finding.rule, Rule.DUPLICATE)
+        self.assertEqual(finding.evidence_ids, ("e-duplicate", "e-purchase"))
+        with self.assertRaises(ValueError):
+            posting_exclusions(findings, ())
+        exclusions = posting_exclusions(
+            findings, (Disposition(finding.id, Decision.EXCLUDE, "reviewer", "Duplicate copy"),)
+        )
+        self.assertEqual(exclusions, {("duplicate", 1)})
+        entries = [
+            posting for item in records if (item.invoice.id, item.invoice.revision) not in exclusions
+            for posting in post_invoice(item.invoice.id, item.invoice.direction, item.invoice.declared, ())
+        ]
+        self.assertEqual(sum(Decimal(item.debit) for item in entries), Decimal("357.000"))
+        self.assertEqual(sum(Decimal(item.credit) for item in entries), Decimal("357.000"))
+
+    def test_history_is_client_scoped_and_reference_is_normalized(self):
+        current = record("current")
+        foreign = record("foreign", "history", "other")
+        foreign = replace(foreign, document_digest=current.document_digest)
+        historical = record("history", "history")
+        historical = replace(historical, invoice=replace(historical.invoice, reference="ref.current"))
+        self.assertEqual(screen((current,), client_id="client", case_id="case", history=(foreign,)), ())
+        findings = screen((current,), client_id="client", case_id="case", history=(foreign, historical))
+        self.assertEqual(findings[0].invoices, (("current", 1), ("history", 1)))
+
+    def test_bad_arithmetic_and_vat_require_correction_or_exclusion(self):
+        item = record("bad")
+        declared = replace(item.invoice.declared, gross=Decimal("120"), vat=Decimal("20"))
+        item = replace(item, invoice=replace(item.invoice, declared=declared))
+        findings = screen((item,), client_id="client", case_id="case")
+        self.assertEqual({finding.rule for finding in findings}, {Rule.VAT, Rule.ARITHMETIC})
+        dismissed = tuple(Disposition(f.id, Decision.DISMISS, "reviewer", "Reviewed") for f in findings)
+        with self.assertRaises(ValueError):
+            posting_exclusions(findings, dismissed)
+        self.assertEqual(
+            posting_exclusions(findings, (replace(dismissed[0], decision=Decision.EXCLUDE), *dismissed[1:])),
+            {("bad", 1)},
+        )
+
+    def test_foreign_and_stale_current_revisions_are_rejected(self):
+        item = record("original")
+        with self.assertRaises(ValueError):
+            screen((item,), client_id="other", case_id="case")
+        with self.assertRaises(ValueError):
+            screen(
+                (item, replace(item, invoice=replace(item.invoice, revision=2))),
+                client_id="client", case_id="case",
+            )
