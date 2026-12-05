@@ -6,13 +6,14 @@ from io import BytesIO
 import re
 
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Alignment, Font, PatternFill
 
 from app.accounting import CHART
 
 
 SHEETS = ("Overview", "Verified invoices", "Journal", "Ledger", "Trial balance", "Statements", "Findings and audit")
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+TND_FORMAT = '#,##0.000;[Red](#,##0.000);0.000'
 
 
 def _append(sheet, values):
@@ -25,7 +26,7 @@ def _append(sheet, values):
         else:
             cell.value = value
         if isinstance(value, Decimal):
-            cell.number_format = "0.000"
+            cell.number_format = TND_FORMAT
 
 
 def _headings(sheet, names):
@@ -102,6 +103,17 @@ def build_workbook(*, period, analysis, expected, references, findings, decision
         ))
     for event in audit:
         _append(history, ("Audit", event["event"], event["version"], event["digest"], event["at"], None))
+    for sheet in workbook:
+        sheet.auto_filter.ref = sheet.dimensions
+        for column in sheet.columns:
+            width = max(len(str(cell.value or "")) for cell in column)
+            sheet.column_dimensions[column[0].column_letter].width = min(54, max(18, width + 3))
+            for cell in column[1:]:
+                if isinstance(cell.value, str) and len(cell.value) > 50:
+                    cell.alignment = Alignment(wrap_text=True, vertical="top")
+    for cell in trial[trial.max_row]:
+        cell.font = Font(bold=True, color="173B31")
+        cell.fill = PatternFill("solid", fgColor="DCEDE3")
     buffer = BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()

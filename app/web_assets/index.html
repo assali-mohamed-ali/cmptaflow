@@ -46,6 +46,7 @@
       <form id="create">
         <label>Client request <input name="request" maxlength="512" placeholder="Analyze purchase and sales invoices" required></label>
         <label>Reporting month <input name="period" type="month" required></label>
+        <label><input type="checkbox" name="agentIntake"> Interpret the request with local Ollama</label>
         <button>Create case</button>
       </form>
       <label>Open a case <select id="caseList"></select></label>
@@ -58,6 +59,7 @@
       <form id="upload">
         <label>Document role <select name="role"><option value="purchase">Purchase</option><option value="sale">Sale</option></select></label>
         <label>Invoice file <input name="file" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" required></label>
+        <label><input type="checkbox" name="agentRoute"> Let Ollama select the extraction tool</label>
         <button>Attach invoice</button>
       </form>
       <div id="invoices"></div>
@@ -67,6 +69,15 @@
         <button id="showAudit" type="button" hidden>Show audit events</button>
       </div>
       <pre id="audit" hidden></pre>
+      <div id="agentPanel" hidden>
+        <h3>Local coordinator</h3>
+        <form id="agentForm">
+          <label>Analysis provider <select name="provider"><option value="local">Ollama (local)</option><option value="cloud">Groq (requires explicit approval and send)</option></select></label>
+          <button>Run or resume coordinator</button>
+        </form>
+        <p id="agentStatus" role="status" aria-live="polite"></p>
+        <details id="agentDetails" hidden><summary>Plan and tool history</summary><pre id="agentTrace"></pre></details>
+      </div>
     </section>
     <section id="reviewPanel" hidden>
       <h2>Invoice review</h2>

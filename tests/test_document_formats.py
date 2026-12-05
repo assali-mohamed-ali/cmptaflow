@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from app.document_formats import decode, extract, preview_page
+from app.document_formats import _extract_rows, decode, extract, preview_page
 from app.ingestion import IntakeError
 from scripts.render_invoice_fixtures import generate
 
@@ -13,6 +13,25 @@ SCOPE = {"case_id": "case", "client_id": "client", "document_id": "document"}
 
 
 class DocumentFormatTests(unittest.TestCase):
+    def test_tunisian_labels_and_numbered_lines_keep_source_evidence(self):
+        texts = (
+            "نوع: شراء", "العملة: دينار تونسي", "التاريخ: ٢٠٢٦-١٢-٠١",
+            "رقم الفاتورة: SYNTHETIC-TN", "المعرف الجبائي للمورد: DEMO-TAX-001",
+            "Ligne 1 ht: ٤٠٫٠٠٠", "Ligne 1 tva: ٧٫٦٠٠", "Ligne 1 ttc: ٤٧٫٦٠٠",
+            "Ligne 2 ht: 60,000", "Ligne 2 tva: 11,400", "Ligne 2 ttc: 71,400",
+            "المجموع دون الأداء: ١٠٠٫٠٠٠", "الأداء على القيمة المضافة: ١٩٫٠٠٠",
+            "المجموع مع الأداء: ١١٩٫٠٠٠",
+        )
+        rows = [{"text": text, "page": 1, "method": "ocr", "box": ["0.1", "0.2", "0.3", "0.4"],
+                 "confidence": ".91"} for text in texts]
+        invoice = decode(_extract_rows(rows), **SCOPE, expected_role="purchase")
+        self.assertEqual(str(invoice.issued_on), "2026-12-01")
+        self.assertEqual(invoice.declared.gross, Decimal("119.000"))
+        self.assertEqual([line.net for line in invoice.lines], [Decimal("40"), Decimal("60")])
+        self.assertEqual(invoice.supplier.fiscal_ids[0].value, "DEMO-TAX-001")
+        anchor = next(entry for entry in invoice.evidence if entry.field == "/lines/1/vat")
+        self.assertEqual((anchor.source.page, anchor.confidence), (1, Decimal(".91")))
+
     def test_two_xml_profiles_have_explicit_roles_and_paths(self):
         for filename, role, total in (
             ("purchase-invoice-cf.xml", "purchase", "119.000"),

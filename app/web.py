@@ -13,6 +13,8 @@ from wsgiref.simple_server import WSGIServer, make_server
 
 from cryptography.exceptions import InvalidTag
 
+from app.agent import Agent, assess_intake, choose_parser
+from app.document_adapters import _format
 from app.document_formats import MAX_DOCUMENT_BYTES
 from app.local_agent import TOOLS
 from app.verification import _encode
@@ -59,7 +61,11 @@ def _api(workflow, environ, method, path):
         if method == "GET":
             return workflow.list_cases(token)
         if method == "POST":
-            return {"id": workflow.create_case(token, **_json_body(environ, "request", "period"))}
+            payload = _json_body(environ, "request", "period")
+            if environ.get("HTTP_X_AGENT_INTAKE") == "1":
+                workflow.list_cases(token)
+                payload["assessed_intent"] = assess_intake(payload["request"], payload["period"])
+            return {"id": workflow.create_case(token, **payload)}
     case_match = CASE_PATH.fullmatch(path)
     if case_match is None:
         raise LookupError("Route is unavailable")
@@ -69,6 +75,10 @@ def _api(workflow, environ, method, path):
     if method == "GET" and action == "plan":
         snapshot = workflow.snapshot(token, case_id)
         return {"plan": snapshot["plan"], "tools": [asdict(tool) for tool in TOOLS.values()]}
+    if method == "GET" and action == "agent":
+        return Agent(workflow).status(token, case_id)
+    if method == "POST" and action == "agent":
+        return Agent(workflow).advance(token, case_id, **_json_body(environ, "expected_version", "provider"))
     if method == "GET" and action == "audit":
         return workflow.audit(token, case_id)
     if method == "GET" and action == "fraud":
@@ -90,7 +100,15 @@ def _api(workflow, environ, method, path):
         role = environ.get("HTTP_X_DOCUMENT_ROLE")
         kind = environ.get("HTTP_X_DOCUMENT_FORMAT", "json")
         body = _body(environ, MAX_DOCUMENT_BYTES)
-        return {"id": workflow.upload_document(token, case_id, expected_version=version, body=body, role=role, kind=kind)}
+        selected = None
+        if environ.get("HTTP_X_AGENT_ROUTING") == "1":
+            current = workflow.snapshot(token, case_id)
+            if current["version"] != version or current["state"] not in ("intake", "review"):
+                raise Conflict("Refresh the case before assigning an extraction tool")
+            detected = _format(body)
+            selected = choose_parser(kind, "image" if detected in ("png", "jpeg") else detected)
+        invoice_id = workflow.upload_document(token, case_id, expected_version=version, body=body, role=role, kind=kind)
+        return {"id": invoice_id, "agent_tool": selected}
     if method == "POST" and action == "verify":
         payload = _json_body(environ, "expected_version")
         return {"version": workflow.complete_verification(token, case_id, **payload)}
@@ -153,7 +171,11 @@ def make_app(workflow):
         content_type = "application/json; charset=utf-8"
         download = []
         try:
-            if method == "GET" and path == "/":
+            if method == "GET" and path == "/health":
+                with workflow._transaction() as db:
+                    db.execute("SELECT 1").fetchone()
+                body = b'{"status":"ready","storage":"ready","agent":"available"}'
+            elif method == "GET" and path == "/":
                 body = (ASSETS / "index.html").read_bytes()
                 content_type = "text/html; charset=utf-8"
             elif method == "GET" and path == "/workspace.js":
@@ -196,6 +218,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path("data/demo.sqlite3"))
     modes = parser.add_subparsers(dest="mode", required=True)
+    modes.add_parser("check")
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=8765)
     provision = modes.add_parser("provision")
@@ -211,6 +234,13 @@ def main():
         parser.error("COMPTAFLOW_STORAGE_KEY must be a base64-encoded 256-bit key")
     args.db.parent.mkdir(parents=True, exist_ok=True)
     workflow = Workflow(args.db, key)
+    if args.mode == "check":
+        with workflow._transaction() as db:
+            case = db.execute("SELECT * FROM cases LIMIT 1").fetchone()
+            if case is not None:
+                workflow._request(case)
+        print("Storage and agent dependencies are ready.")
+        return
     if args.mode == "provision":
         print(workflow.provision(client_id=args.client, actor=args.actor, role=args.role))
         return

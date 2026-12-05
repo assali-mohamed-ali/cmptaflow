@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS cases(
     request BLOB NOT NULL, state TEXT NOT NULL, version INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS cases_by_client ON cases(client_id, id);
+CREATE TABLE IF NOT EXISTS case_intents(
+    case_id TEXT PRIMARY KEY REFERENCES cases(id),
+    intent TEXT NOT NULL CHECK (intent IN ('accounting_report','fraud_review','invoice_review'))
+);
 CREATE TABLE IF NOT EXISTS documents(
     case_id TEXT NOT NULL REFERENCES cases(id), id TEXT NOT NULL,
     invoice_id TEXT NOT NULL, body BLOB NOT NULL, digest TEXT NOT NULL,
@@ -140,9 +144,14 @@ class Workflow:
         self.key = key
         self.cipher = AESGCM(key)
         with self._transaction(write=True) as db:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version > 2:
+                raise ValueError("This database requires a newer ComptaFlow version")
             for statement in SCHEMA.strip().split(";"):
                 if statement.strip():
                     db.execute(statement)
+            if version < 2:
+                db.execute("PRAGMA user_version = 2")
 
     @contextmanager
     def _transaction(self, *, write=False):
@@ -315,18 +324,21 @@ class Workflow:
             ))
         return findings, tuple(dispositions), report["insufficient_history"], version
 
-    def create_case(self, token, *, request, period):
+    def create_case(self, token, *, request, period, assessed_intent=None):
         if not isinstance(period, str):
             raise ValueError("Choose a period in YYYY-MM format")
         case_id = str(uuid4())
         with self._transaction(write=True) as db:
             session = self._session(db, token, ("client", "reviewer"))
-            ingestion.plan_intake(request, period, (), client_id=session.client_id, case_id=case_id)
+            ingestion.plan_intake(request, period, (), client_id=session.client_id, case_id=case_id,
+                                  assessed=assessed_intent is not None)
             encrypted = self._seal(request.encode(), session.client_id, case_id, "request")
             db.execute(
                 "INSERT INTO cases VALUES (?, ?, ?, ?, 'intake', 1)",
                 (case_id, session.client_id, period, encrypted),
             )
+            if assessed_intent is not None:
+                db.execute("INSERT INTO case_intents VALUES (?, ?)", (case_id, assessed_intent))
             self._audit(db, case_id, session, 1, "case.created")
         return case_id
 
@@ -344,8 +356,10 @@ class Workflow:
             case = self._case(db, session, case_id)
             case_request = self._request(case)
             invoices = [self._invoice(db, case, row) for row in self._documents(db, case_id)]
+            assessed = db.execute("SELECT intent FROM case_intents WHERE case_id = ?", (case_id,)).fetchone()
             plan = local_agent.plan(
                 case_request, case["period"], invoices, client_id=session.client_id, case_id=case_id,
+                assessed=assessed is not None,
             )
             approvals = {(a.invoice_id, a.revision): a.invoice_digest for a in self._approvals(db, case)}
             summary = []
@@ -360,7 +374,7 @@ class Workflow:
                 "id": case_id, "request": case_request, "period": case["period"], "role": session.role,
                 "version": case["version"], "state": case["state"],
                 "missing_roles": plan.intake.missing_roles, "invoices": summary,
-                "plan": asdict(plan),
+                "plan": asdict(plan), "assessed_intent": assessed["intent"] if assessed else None,
             }
 
     def suggest_correction(self, token, case_id, invoice_id, *, field):
@@ -388,21 +402,7 @@ class Workflow:
             self._case(db, session, case_id, expected_version, states=("intake", "review"))
         document_id = str(uuid4())
         scope = {"case_id": case_id, "client_id": session.client_id, "document_id": document_id, "expected_role": role}
-        if kind == "json":
-            extraction, invoice = None, ingestion.ingest_json(body, **scope)
-        elif kind == "xml":
-            if document_adapters._format(body) != "xml":
-                raise ingestion.IntakeError("Expected an XML invoice")
-            try:
-                invoice = document_adapters.ingest_document(body, **scope)
-            except ingestion.IntakeError:
-                extraction = document_formats.extract(body, kind)
-                invoice = document_formats.decode(extraction, **scope)
-            else:
-                extraction = {"method": "xml-profile", "kind": "xml", "role": role, "source": body.decode("utf-8")}
-        else:
-            extraction = document_formats.extract(body, kind)
-            invoice = document_formats.decode(extraction, **scope)
+        invoice, extraction = document_formats.ingest_document(body, kind, **scope)
         digest = _digest(body)
         with self._transaction(write=True) as db:
             session = self._session(db, token, ("client", "reviewer"))
@@ -576,11 +576,20 @@ class Workflow:
                 (case_id, screening_version),
             ).fetchone()
             if sealed_map is None:
-                raise Conflict("Run fraud screening again to initialize the local identity map")
+                # Earlier databases recorded the screening before maps existed.
+                # Rebuild only from the exact revisions that still verify.
+                rebuilt = privacy.local_identity_map(
+                    (record.invoice for record in records), key=self.key, case_id=case_id,
+                    client_id=session.client_id, revision=screening_version,
+                )
+                db.execute("INSERT INTO local_identity_maps VALUES (?, ?, ?)", (case_id, screening_version, rebuilt))
+                self._audit(db, case_id, session, case["version"], "privacy.map_migrated", digest=_digest(rebuilt))
+                sealed_map = {"body": rebuilt}
             initial = privacy.decrypt_map(
                 self.key, sealed_map["body"], client_id=session.client_id, case_id=case_id, revision=screening_version,
             )
-            if {item["value"] for item in initial.values() if item["type"] == "invoice"} != {record.invoice.id for record in records}:
+            mapped_revisions = {(item["value"], item.get("revision")) for item in initial.values() if item["type"] == "invoice"}
+            if mapped_revisions != revisions:
                 raise Conflict("The initial identity map does not match the verified case")
             version = case["version"] + 1
             draft = privacy.build_draft(
@@ -720,7 +729,7 @@ class Workflow:
             ))
             return self._change(db, case, session, "analysis_approved", "analysis.approved", str(row["attempt"]), digest)
 
-    def run_analysis(self, token, case_id, *, expected_version, api_key=None):
+    def run_analysis(self, token, case_id, *, expected_version, api_key=None, expected_mode=None):
         with self._transaction(write=True) as db:
             session = self._session(db, token, ("reviewer",))
             case = self._case(db, session, case_id, expected_version, states=("analysis_approved",))
@@ -728,10 +737,30 @@ class Workflow:
             row = self._attempt(db, draft)
             body = self._attempt_request(case, row)
             mode = AnalysisMode(row["mode"])
+            if expected_mode is not None and mode != expected_mode:
+                raise Conflict("The approved provider does not match the requested mode")
             if not row["approved_by"] or row["destination"] != model_dispatch.DESTINATIONS[mode]:
                 raise Conflict("No matching model approval is available")
             if mode == AnalysisMode.CLOUD and not api_key:
                 raise ValueError("Set GROQ_API_KEY on the server before running cloud analysis")
+            agreement = db.execute(
+                """SELECT 1 FROM audit WHERE case_id = ? AND event = 'analysis.approved'
+                   AND version = ? AND digest = ? AND subject = ?""",
+                (case_id, case["version"], row["digest"], str(row["attempt"])),
+            ).fetchone()
+            projection_agreement = db.execute(
+                """SELECT 1 FROM audit WHERE case_id = ? AND event = 'privacy.approved'
+                   AND version = ? AND digest = ?""",
+                (case_id, draft["version"] + 1, draft["digest"]),
+            ).fetchone()
+            if not agreement or not projection_agreement:
+                raise Conflict("Matching privacy and exact request approvals are required")
+            if mode == AnalysisMode.CLOUD:
+                rebuilt, configured_model, configured_timeout = model_dispatch.make_request(
+                    mode, model_dispatch.load_config(), expected, findings, (record.invoice for record in records),
+                )
+                if rebuilt != body or row["model"] != configured_model or row["timeout"] != configured_timeout:
+                    raise Conflict("The approved cloud envelope no longer matches the permitted schema and settings")
             privacy._scan(body, (value for record in records for value in privacy._values(record.invoice)))
             deadline = time() + row["timeout"] + 5
             db.execute(
@@ -894,6 +923,16 @@ class Workflow:
             return [dict(row) for row in db.execute(
                 "SELECT * FROM audit WHERE case_id = ? ORDER BY sequence", (case_id,),
             )]
+
+    def audit_agent(self, token, case_id, *, run_id, tool, status, input_version):
+        with self._transaction(write=True) as db:
+            session = self._session(db, token, ("reviewer",))
+            case = self._case(db, session, case_id)
+            event = f"agent.{status}"
+            subject = f"{run_id}/{input_version}/{tool}"
+            if not db.execute("SELECT 1 FROM audit WHERE case_id = ? AND event = ? AND subject = ?",
+                              (case_id, event, subject)).fetchone():
+                self._audit(db, case_id, session, case["version"], event, subject)
 
     def claim(self, token, case_id, *, expected_version, ttl=60):
         if type(ttl) is not int or not 1 <= ttl <= 300:

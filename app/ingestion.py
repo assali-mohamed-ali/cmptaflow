@@ -62,11 +62,11 @@ def _currency(value):
     return value
 
 
-def _intent(request, period, roles):
+def _intent(request, period, roles, *, assessed=False):
     if not CASE_PERIOD.fullmatch(period):
         raise IntakeError("Choose a period in YYYY-MM format")
     terms = set(re.findall(r"[^\W_]+", _text(request).casefold()))
-    if not terms.intersection({"invoice", "invoices", "facture", "factures", "فواتير", "فاتورة"}):
+    if not assessed and not terms.intersection({"invoice", "invoices", "facture", "factures", "فواتير", "فاتورة"}):
         raise IntakeError("The request must concern invoice analysis")
     present = set(roles)
     return IntentPlan(
@@ -178,10 +178,10 @@ def ingest_json(data, *, case_id, client_id, document_id, expected_role=None):
         raise IntakeError("Check the invoice direction or date") from error
 
 
-def plan_intake(request, period, invoices, *, client_id, case_id):
+def plan_intake(request, period, invoices, *, client_id, case_id, assessed=False):
     roles = []
     for invoice in invoices:
         if (invoice.client_id, invoice.case_id) != (client_id, case_id):
             raise IntakeError("Invoice belongs to another case")
         roles.append(invoice.direction)
-    return _intent(request, period, roles)
+    return _intent(request, period, roles, assessed=assessed)

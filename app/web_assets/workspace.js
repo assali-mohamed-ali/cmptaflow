@@ -38,6 +38,22 @@ function run(action) {
 const casePath = () => "/api/cases/" + selectedCase.id;
 const invoicePath = (id) => casePath() + "/invoices/" + id;
 
+function renderAgent(state) {
+  const label = (value) => value?.replaceAll("_", " ");
+  const choices = byId("agentForm").elements.provider;
+  if (state.provider) choices.value = state.provider;
+  choices.disabled = Boolean(state.pending);
+  byId("agentStatus").textContent = state.error ? "Coordinator stopped: " + label(state.error)
+    : state.pending ? "Waiting for " + label(state.pending)
+    : state.stage ? "Current stage: " + label(state.stage) : "Ready.";
+  byId("agentDetails").hidden = !state.run_id;
+  byId("agentTrace").textContent = JSON.stringify({
+    intent: state.intent, plan: state.plan, selected_tool: state.action, history: state.history,
+    missing_roles: state.missing_roles, missing_fields: state.missing_fields, provider: state.provider,
+    source_candidate_field: state.suggested_field,
+  }, null, 2);
+}
+
 async function openCase(id) {
   selectedCase = await api("/api/cases/" + id);
   const item = selectedCase;
@@ -49,6 +65,7 @@ async function openCase(id) {
   byId("analysisPanel").hidden = true;
   byId("workbookPanel").hidden = true;
   byId("audit").hidden = true;
+  byId("agentPanel").hidden = !reviewer;
   byId("caseSummary").textContent = `${item.period} · ${item.state} · ${item.request}`;
   byId("missing").textContent = item.missing_roles.length
     ? "Missing invoice roles: " + item.missing_roles.join(", ") : "Required invoice roles are present.";
@@ -87,6 +104,7 @@ async function openCase(id) {
   if (item.state === "released" || (reviewer && ["report_review", "release_review"].includes(item.state))) {
     await showWorkbook(reviewer);
   }
+  if (reviewer) renderAgent(await api("/api/cases/" + id + "/agent"));
 }
 
 async function refreshCases(id) {
@@ -259,7 +277,10 @@ byId("caseList").addEventListener("change", run(async (event) => {
   byId("workbookPanel").hidden = true;
 }));
 byId("create").addEventListener("submit", run(async (event) => {
-  const item = await api("/api/cases", "POST", Object.fromEntries(new FormData(event.target)));
+  const form = new FormData(event.target);
+  const item = await api("/api/cases", "POST", {request: form.get("request"), period: form.get("period")}, {
+    "X-Agent-Intake": form.has("agentIntake") ? "1" : "0",
+  });
   event.target.reset();
   await refreshCases(item.id);
 }));
@@ -269,11 +290,31 @@ byId("upload").addEventListener("submit", run(async (event) => {
   const suffix = file.name.split(".").pop().toLowerCase();
   const kind = {json: "json", xml: "xml", pdf: "pdf", png: "image", jpg: "image", jpeg: "image"}[suffix];
   if (!kind) throw new Error("Choose a JSON, XML, PDF, PNG or JPEG invoice.");
-  await api(casePath() + "/documents", "POST", file, {
+  const result = await api(casePath() + "/documents", "POST", file, {
     "X-Case-Version": selectedCase.version, "X-Document-Role": form.get("role"), "X-Document-Format": kind,
+    "X-Agent-Routing": form.has("agentRoute") ? "1" : "0",
   });
   event.target.reset();
   await refreshCases(selectedCase.id);
+  if (result.agent_tool) byId("status").textContent = "Selected extraction tool: " + result.agent_tool;
+}));
+byId("agentForm").addEventListener("submit", run(async (event) => {
+  const item = selectedCase;
+  const form = event.target;
+  const button = form.querySelector("button");
+  button.disabled = true;
+  byId("agentStatus").textContent = "Running the local coordinator…";
+  try {
+    const result = await api("/api/cases/" + item.id + "/agent", "POST", {
+      expected_version: item.version, provider: form.elements.provider.value,
+    });
+    if (selectedCase?.id === item.id) {
+      await refreshCases(item.id);
+      renderAgent(result);
+    }
+  } finally {
+    button.disabled = false;
+  }
 }));
 byId("correction").addEventListener("submit", run(async (event) => {
   const form = Object.fromEntries(new FormData(event.target));

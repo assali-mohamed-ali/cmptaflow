@@ -52,8 +52,8 @@ class Plan:
     suggested_mode: AnalysisMode = AnalysisMode.LOCAL
 
 
-def plan(request: str, period: str, invoices: tuple[Invoice, ...], *, case_id: str, client_id: str) -> Plan:
-    intake = ingestion.plan_intake(request, period, invoices, case_id=case_id, client_id=client_id)
+def plan(request: str, period: str, invoices: tuple[Invoice, ...], *, case_id: str, client_id: str, assessed=False) -> Plan:
+    intake = ingestion.plan_intake(request, period, invoices, case_id=case_id, client_id=client_id, assessed=assessed)
     missing = tuple(
         (invoice.id, evidence.field) for invoice in invoices for evidence in invoice.evidence
         if evidence.status in (Observation.MISSING, Observation.UNCERTAIN)
@@ -80,7 +80,8 @@ class Candidate:
 
 
 def propose(invoice: Invoice, source: dict, field: str) -> Candidate | None:
-    if field not in document_formats.LABELS:
+    accepted_field = re.sub(r"^/lines/\d+/", "/lines/0/", field)
+    if accepted_field not in document_formats.LABELS:
         raise ValueError("Choose a field in the supported document layout")
     link = next((item for item in invoice.evidence if item.field == field), None)
     if link is None or link.status not in (Observation.MISSING, Observation.UNCERTAIN) or link.source.box is None:
@@ -91,9 +92,7 @@ def propose(invoice: Invoice, source: dict, field: str) -> Candidate | None:
     if len(rows) != 1:
         return None
     excerpt = rows[0][:512]
-    observed = excerpt.partition(":")[2].strip()
-    if re.fullmatch(r"[0-9]+,[0-9]+", observed) and field in document_formats.MONEY_FIELDS:
-        observed = observed.replace(",", ".")
+    observed = document_formats.visible_value(field, excerpt.partition(":")[2])
     if not observed:
         return None
     try:
