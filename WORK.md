@@ -7,7 +7,7 @@ Update this file in each pull request that changes the status of a backlog item 
 | Issue | Remaining |
 |---|---|
 | [#1](https://github.com/assali-mohamed-ali/cmptaflow/issues/1) Demo runtime | Pin the presentation laptop configuration. Verify OCR languages, Ollama structured output, and one approved synthetic cloud request. |
-| [#3](https://github.com/assali-mohamed-ali/cmptaflow/issues/3) Storage and workflow | Add authenticated client-scoped storage, durable workflow transitions, encrypted artifacts, concurrency controls, worker leases, and audit events. |
+| [#3](https://github.com/assali-mohamed-ali/cmptaflow/issues/3) Storage and workflow | The SQLite store covers authenticated client scope, encrypted request and extraction artifacts, exact-batch verification, versioned commands, leases, and atomic audit through VERIFIED. Wire these commands into HTTP and browser flows, persist source and revision data, and add downstream transitions, dispatch recovery, and key lifecycle management. |
 | [#4](https://github.com/assali-mohamed-ali/cmptaflow/issues/4) Intake | Connect the tested JSON parser and missing-role checks to a persisted case intake screen and same-case uploads. |
 | [#5](https://github.com/assali-mohamed-ali/cmptaflow/issues/5) Invoice verification | Add authenticated source comparison and durable correction history. Enforce exact revision approval before advancing the persisted workflow. |
 | [#6](https://github.com/assali-mohamed-ali/cmptaflow/issues/6) Privacy | Persist maps and bind them to revisions. Add privacy risk review and scan the exact provider request after dispositions are applied. |
@@ -26,4 +26,4 @@ Update this file in each pull request that changes the status of a backlog item 
 
 The shared contracts and TND accounting oracle are implemented in [PR #17](https://github.com/assali-mohamed-ali/cmptaflow/pull/17). The merged component changes cover JSON intake, revision verification, privacy projection, fraud screening and history, and analysis validation.
 
-The combined code passed 25 local tests using `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests`. Live models, OCR, browser flows, and end-to-end acceptance still require verification.
+The T03 branch passed 32 local tests using `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests`. Live models, OCR, browser flows, and end-to-end acceptance still require verification.
