@@ -15,6 +15,7 @@ from app.fraud import Decision, Rule
 
 TASK = "invoice_analysis"
 POLICY_VERSION = "invoice-minimization-v1"
+RESTORATION_FIELDS = ("reference", "supplier_name", "customer_name", "supplier_fiscal_ids", "customer_fiscal_ids")
 
 
 def _canonical(value):
@@ -69,6 +70,31 @@ def _token(case_key, reverse, kind, value):
     return token
 
 
+def _case_key(key, client_id, case_id):
+    return hmac.digest(key, _canonical([POLICY_VERSION, client_id, case_id, "tokens"]), "sha256")
+
+
+def identity_fields(invoice):
+    result = {"reference": invoice.reference}
+    for name in ("supplier", "customer"):
+        party = getattr(invoice, name)
+        result[f"{name}_name"] = party.name if party else None
+        result[f"{name}_fiscal_ids"] = [item.value for item in party.fiscal_ids] if party else []
+    return result
+
+
+def local_identity_map(invoices, *, key, case_id, client_id, revision):
+    reverse = {}
+    case_key = _case_key(key, client_id, case_id)
+    for invoice in invoices:
+        if (invoice.case_id, invoice.client_id) != (case_id, client_id):
+            raise ValueError("Invoice belongs to another case")
+        token = _token(case_key, reverse, "invoice", invoice.id)
+        reverse[token]["revision"] = invoice.revision
+        reverse[token]["fields"] = identity_fields(invoice)
+    return _encrypt(key, reverse, _aad(client_id, case_id, revision))
+
+
 def _values(invoice):
     yield invoice.id
     yield invoice.document_id
@@ -109,7 +135,7 @@ def build_draft(
         raise ValueError("Expected exactly one verified revision per invoice")
     if len(key) != 32:
         raise ValueError("Expected a 256-bit key")
-    case_key = hmac.digest(key, _canonical([POLICY_VERSION, client_id, case_id, "tokens"]), "sha256")
+    case_key = _case_key(key, client_id, case_id)
     exclusions = frozenset(exclusions)
     if not exclusions.issubset(current_revisions):
         raise ValueError("Invalid excluded invoice revision")

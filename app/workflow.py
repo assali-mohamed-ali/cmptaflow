@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from app import analysis_validation, document_formats, fraud, fraud_history, ingestion, model_dispatch, privacy, reports, verification
+from app import analysis_validation, document_adapters, document_formats, fraud, fraud_history, ingestion, local_agent, model_dispatch, privacy, reports, verification
 from app.contracts import AnalysisMode
 
 _UNSET = object()
@@ -91,6 +91,15 @@ CREATE TABLE IF NOT EXISTS privacy_drafts(
     case_id TEXT NOT NULL REFERENCES cases(id), version INTEGER NOT NULL,
     digest TEXT NOT NULL, body BLOB NOT NULL, identity_map BLOB NOT NULL,
     PRIMARY KEY(case_id, version)
+);
+CREATE TABLE IF NOT EXISTS local_identity_maps(
+    case_id TEXT NOT NULL REFERENCES cases(id), version INTEGER NOT NULL,
+    body BLOB NOT NULL, PRIMARY KEY(case_id, version)
+);
+CREATE TABLE IF NOT EXISTS restoration_choices(
+    case_id TEXT NOT NULL, projection_version INTEGER NOT NULL, attempt INTEGER NOT NULL,
+    fields TEXT NOT NULL, PRIMARY KEY(case_id, projection_version, attempt),
+    FOREIGN KEY(case_id, projection_version, attempt) REFERENCES analysis_attempts(case_id, projection_version, attempt)
 );
 CREATE TABLE IF NOT EXISTS analysis_attempts(
     case_id TEXT NOT NULL, projection_version INTEGER NOT NULL, attempt INTEGER NOT NULL,
@@ -224,6 +233,10 @@ class Workflow:
         extracted = self._extraction(db, case, document)
         if extracted is None:
             invoice = ingestion.ingest_json(self._source(case, document), **scope)
+        elif extracted.get("method") == "xml-profile":
+            invoice = document_adapters.ingest_document(
+                self._source(case, document), **scope, expected_role=extracted["role"],
+            )
         else:
             invoice = document_formats.decode(extracted, **scope)
         invoice = replace(invoice, id=document["invoice_id"])
@@ -331,7 +344,7 @@ class Workflow:
             case = self._case(db, session, case_id)
             case_request = self._request(case)
             invoices = [self._invoice(db, case, row) for row in self._documents(db, case_id)]
-            plan = ingestion.plan_intake(
+            plan = local_agent.plan(
                 case_request, case["period"], invoices, client_id=session.client_id, case_id=case_id,
             )
             approvals = {(a.invoice_id, a.revision): a.invoice_digest for a in self._approvals(db, case)}
@@ -346,8 +359,23 @@ class Workflow:
             return {
                 "id": case_id, "request": case_request, "period": case["period"], "role": session.role,
                 "version": case["version"], "state": case["state"],
-                "missing_roles": plan.missing_roles, "invoices": summary,
+                "missing_roles": plan.intake.missing_roles, "invoices": summary,
+                "plan": asdict(plan),
             }
+
+    def suggest_correction(self, token, case_id, invoice_id, *, field):
+        if not isinstance(field, str):
+            raise ValueError("Choose an invoice field")
+        with self._transaction() as db:
+            session = self._session(db, token, ("reviewer",))
+            case = self._case(db, session, case_id, states=("review",))
+            document = self._document(db, case_id, invoice_id)
+            invoice = self._invoice(db, case, document)
+            extracted = self._extraction(db, case, document)
+        if extracted is None or not isinstance(extracted["source"], dict):
+            raise ValueError("Model assistance requires a positional document source")
+        result = local_agent.propose(invoice, extracted["source"], field)
+        return {"candidate": asdict(result) if result else None, "revision": invoice.revision}
 
     def upload_json(self, token, case_id, *, expected_version, body, role):
         return self.upload_document(token, case_id, expected_version=expected_version, body=body, role=role, kind="json")
@@ -360,8 +388,21 @@ class Workflow:
             self._case(db, session, case_id, expected_version, states=("intake", "review"))
         document_id = str(uuid4())
         scope = {"case_id": case_id, "client_id": session.client_id, "document_id": document_id, "expected_role": role}
-        extraction = None if kind == "json" else document_formats.extract(body, kind)
-        invoice = ingestion.ingest_json(body, **scope) if extraction is None else document_formats.decode(extraction, **scope)
+        if kind == "json":
+            extraction, invoice = None, ingestion.ingest_json(body, **scope)
+        elif kind == "xml":
+            if document_adapters._format(body) != "xml":
+                raise ingestion.IntakeError("Expected an XML invoice")
+            try:
+                invoice = document_adapters.ingest_document(body, **scope)
+            except ingestion.IntakeError:
+                extraction = document_formats.extract(body, kind)
+                invoice = document_formats.decode(extraction, **scope)
+            else:
+                extraction = {"method": "xml-profile", "kind": "xml", "role": role, "source": body.decode("utf-8")}
+        else:
+            extraction = document_formats.extract(body, kind)
+            invoice = document_formats.decode(extraction, **scope)
         digest = _digest(body)
         with self._transaction(write=True) as db:
             session = self._session(db, token, ("client", "reviewer"))
@@ -455,6 +496,13 @@ class Workflow:
             session = self._session(db, token, ("reviewer",))
             case = self._case(db, session, case_id, expected_version, states=("verified",))
             current, _ = self._verified_records(db, case)
+            map_version = case["version"] + 1
+            mapping = privacy.local_identity_map(
+                (record.invoice for record in current), key=self.key,
+                case_id=case_id, client_id=session.client_id, revision=map_version,
+            )
+            db.execute("INSERT INTO local_identity_maps VALUES (?, ?, ?)", (case_id, map_version, mapping))
+            self._audit(db, case_id, session, map_version, "privacy.tokenized", digest=_digest(mapping))
             history = []
             markers = ",".join("?" for _ in POST_VERIFICATION_STATES)
             for prior in db.execute(
@@ -520,9 +568,20 @@ class Workflow:
             session = self._session(db, token, ("reviewer",))
             case = self._case(db, session, case_id, expected_version, states=("fraud_complete",))
             records, revisions = self._verified_records(db, case)
-            findings, dispositions, _, _ = self._screening(db, case)
+            findings, dispositions, _, screening_version = self._screening(db, case)
             exclusions = fraud.posting_exclusions(findings, dispositions)
             decisions = {decision.finding_id: decision.decision for decision in dispositions}
+            sealed_map = db.execute(
+                "SELECT body FROM local_identity_maps WHERE case_id = ? AND version = ?",
+                (case_id, screening_version),
+            ).fetchone()
+            if sealed_map is None:
+                raise Conflict("Run fraud screening again to initialize the local identity map")
+            initial = privacy.decrypt_map(
+                self.key, sealed_map["body"], client_id=session.client_id, case_id=case_id, revision=screening_version,
+            )
+            if {item["value"] for item in initial.values() if item["type"] == "invoice"} != {record.invoice.id for record in records}:
+                raise Conflict("The initial identity map does not match the verified case")
             version = case["version"] + 1
             draft = privacy.build_draft(
                 (record.invoice for record in records), client_id=session.client_id, case_id=case_id, revision=version,
@@ -633,9 +692,17 @@ class Workflow:
                 "response_digest": row["response_digest"], "can_retry": row["attempt"] < 2,
             }
 
-    def approve_analysis(self, token, case_id, *, expected_version, digest, restore_references):
-        if type(restore_references) is not bool:
-            raise ValueError("An explicit yes or no is required for restoration")
+    def approve_analysis(self, token, case_id, *, expected_version, digest, restore_references=None, restore_fields=None):
+        if restore_fields is None:
+            if type(restore_references) is not bool:
+                raise ValueError("Choose which identity fields to restore")
+            restore_fields = ["reference"] if restore_references else []
+        if (
+            type(restore_fields) is not list
+            or any(field not in privacy.RESTORATION_FIELDS for field in restore_fields)
+            or len(set(restore_fields)) != len(restore_fields)
+        ):
+            raise ValueError("Unsupported identity restoration fields")
         with self._transaction(write=True) as db:
             session = self._session(db, token, ("reviewer",))
             case = self._case(db, session, case_id, expected_version, states=("analysis_review",))
@@ -646,8 +713,11 @@ class Workflow:
             db.execute(
                 """UPDATE analysis_attempts SET approved_by = ?, approved_at = ?, restore_references = ?
                    WHERE case_id = ? AND projection_version = ? AND attempt = ?""",
-                (session.actor, _now(), restore_references, *self._attempt_ids(row)),
+                (session.actor, _now(), "reference" in restore_fields, *self._attempt_ids(row)),
             )
+            db.execute("INSERT INTO restoration_choices VALUES (?, ?, ?, ?)", (
+                *self._attempt_ids(row), json.dumps(sorted(restore_fields)),
+            ))
             return self._change(db, case, session, "analysis_approved", "analysis.approved", str(row["attempt"]), digest)
 
     def run_analysis(self, token, case_id, *, expected_version, api_key=None):
@@ -718,16 +788,37 @@ class Workflow:
                 raw, expected, findings=expected_findings, missing_codes=model_dispatch.MISSING_CODES,
             )
             references = {item.token: item.token for item in expected}
-            if attempt["restore_references"]:
-                invoices = {record.invoice.id: record.invoice for record in records}
-                for item in expected:
-                    invoice = invoices[item.source_id]
-                    references[item.token] = invoice.reference or item.token
-            findings, dispositions, _, _ = self._screening(db, case)
+            choices = db.execute(
+                "SELECT fields FROM restoration_choices WHERE case_id = ? AND projection_version = ? AND attempt = ?",
+                self._attempt_ids(attempt),
+            ).fetchone()
+            fields = json.loads(choices["fields"]) if choices else (["reference"] if attempt["restore_references"] else [])
+            findings, dispositions, _, screening_version = self._screening(db, case)
+            identities = {}
+            if fields:
+                saved = db.execute(
+                    "SELECT body FROM local_identity_maps WHERE case_id = ? AND version = ?", (case_id, screening_version),
+                ).fetchone()
+                if saved is None and choices:
+                    raise Conflict("The matching local identity map is unavailable")
+                if saved is None:
+                    identities = {record.invoice.id: privacy.identity_fields(record.invoice) for record in records}
+                else:
+                    mapped = privacy.decrypt_map(
+                        self.key, saved["body"], case_id=case_id, client_id=session.client_id, revision=screening_version,
+                    )
+                    revisions = {record.invoice.id: record.invoice.revision for record in records}
+                    identities = {record["value"]: record["fields"] for record in mapped.values()
+                                  if record["revision"] == revisions.get(record["value"])}
+                if set(identities) != {item.source_id for item in expected}:
+                    raise Conflict("The identity map does not match the validated invoice revisions")
+            restored = {item.token: {field: identities[item.source_id][field] for field in fields} for item in expected}
+            if "reference" in fields:
+                references.update({token: values["reference"] or token for token, values in restored.items()})
             events = db.execute("SELECT * FROM audit WHERE case_id = ? ORDER BY sequence", (case_id,)).fetchall()
             body = reports.build_workbook(
                 period=case["period"], analysis=analysis, expected=expected,
-                references=references, findings=findings, decisions=dispositions, audit=events,
+                references=references, findings=findings, decisions=dispositions, audit=events, restored=restored,
             )
             reports.preview_workbook(body)
             digest = _digest(body)

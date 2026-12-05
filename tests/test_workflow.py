@@ -274,6 +274,60 @@ class WorkflowTests(unittest.TestCase):
             self.workflow.download_workbook(self.other, self.case)
         self.assertEqual(sha256(self.workflow.download_workbook(self.client, self.case)).hexdigest(), workbook["digest"])
 
+    def test_restoration_is_individually_authorized_and_local(self):
+        version = self.privacy_approved()
+        version = self.workflow.prepare_analysis(self.reviewer, self.case, expected_version=version, mode="local")
+        preview = self.workflow.analysis_preview(self.reviewer, self.case)
+        self.assertNotIn("Synthetic Paper Supplier", preview["body"])
+        self.assertNotIn("DEMO-FISCAL-PURCHASE", preview["body"])
+        with self.assertRaises(ValueError):
+            self.workflow.approve_analysis(
+                self.reviewer, self.case, expected_version=version, digest=preview["digest"],
+                restore_fields=["supplier_bank_ids"],
+            )
+        with self.assertRaises(AccessDenied):
+            self.workflow.approve_analysis(
+                self.client, self.case, expected_version=version, digest=preview["digest"],
+                restore_fields=["supplier_name"],
+            )
+        version = self.workflow.approve_analysis(
+            self.reviewer, self.case, expected_version=version, digest=preview["digest"],
+            restore_fields=["supplier_name"],
+        )
+        with patch("app.model_dispatch.send", return_value=oracle_reply(preview["body"])):
+            self.assertEqual(self.workflow.run_analysis(self.reviewer, self.case, expected_version=version), "analysis_validated")
+        version = self.workflow.snapshot(self.reviewer, self.case)["version"]
+        self.workflow.prepare_workbook(self.reviewer, self.case, expected_version=version)
+        result = str(self.workflow.workbook_preview(self.reviewer, self.case)["sheets"])
+        self.assertIn("Synthetic Paper Supplier", result)
+        self.assertNotIn("DEMO-PURCHASE-001", result)
+        self.assertNotIn("Synthetic Stationery Customer", result)
+        self.assertNotIn("DEMO-FISCAL-PURCHASE", result)
+        events = [entry["event"] for entry in self.workflow.audit(self.reviewer, self.case)]
+        self.assertLess(events.index("privacy.tokenized"), events.index("fraud.screened"))
+
+    def test_modified_encrypted_workbook_is_rejected_after_release(self):
+        from cryptography.exceptions import InvalidTag
+
+        version = self.privacy_approved()
+        version = self.workflow.prepare_analysis(self.reviewer, self.case, expected_version=version, mode="local")
+        preview = self.workflow.analysis_preview(self.reviewer, self.case)
+        version = self.workflow.approve_analysis(
+            self.reviewer, self.case, expected_version=version, digest=preview["digest"], restore_fields=[],
+        )
+        with patch("app.model_dispatch.send", return_value=oracle_reply(preview["body"])):
+            self.workflow.run_analysis(self.reviewer, self.case, expected_version=version)
+        version = self.workflow.snapshot(self.reviewer, self.case)["version"]
+        version = self.workflow.prepare_workbook(self.reviewer, self.case, expected_version=version)
+        workbook = self.workflow.workbook_preview(self.reviewer, self.case)
+        version = self.workflow.approve_workbook(self.reviewer, self.case, expected_version=version, digest=workbook["digest"])
+        self.workflow.release_workbook(self.reviewer, self.case, expected_version=version, digest=workbook["digest"])
+        with self.workflow._transaction(write=True) as db:
+            body = db.execute("SELECT body FROM workbooks WHERE case_id = ?", (self.case,)).fetchone()["body"]
+            db.execute("UPDATE workbooks SET body = ? WHERE case_id = ?", (body[:-1] + bytes([body[-1] ^ 1]), self.case))
+        with self.assertRaises(InvalidTag):
+            self.workflow.download_workbook(self.client, self.case)
+
     def test_dispatch_recovers_after_interruption_without_resending(self):
         version = self.privacy_approved()
         version = self.workflow.prepare_analysis(self.reviewer, self.case, expected_version=version, mode="local")

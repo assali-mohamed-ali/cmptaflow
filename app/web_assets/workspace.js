@@ -52,6 +52,7 @@ async function openCase(id) {
   byId("caseSummary").textContent = `${item.period} · ${item.state} · ${item.request}`;
   byId("missing").textContent = item.missing_roles.length
     ? "Missing invoice roles: " + item.missing_roles.join(", ") : "Required invoice roles are present.";
+  byId("clarification").textContent = item.plan?.clarification || "";
   byId("upload").hidden = !["intake", "review"].includes(item.state);
   byId("finishReview").hidden = !reviewer || item.state !== "review";
   byId("startScreening").hidden = !reviewer || item.state !== "verified";
@@ -104,6 +105,7 @@ async function openInvoice(id) {
   byId("source").textContent = JSON.stringify(review.source, null, 2);
   byId("revision").textContent = JSON.stringify(review.invoice, null, 2);
   byId("correction").reset();
+  byId("candidate").textContent = "";
   byId("approve").disabled = selectedCase.state !== "review" ||
     selectedCase.invoices.find((invoice) => invoice.id === id).verified;
   byId("reviewPanel").hidden = false;
@@ -288,6 +290,14 @@ byId("approve").addEventListener("click", run(async () => {
   });
   await openCase(selectedCase.id);
 }));
+byId("suggestCorrection").addEventListener("click", run(async () => {
+  const form = byId("correction");
+  const field = new FormData(form).get("field");
+  const result = await api(invoicePath(review.invoice.id) + "/suggest", "POST", {field});
+  byId("candidate").textContent = result.candidate
+    ? `Local model candidate: ${result.candidate.value} · evidence ${result.candidate.evidence_id} · verify against the source before saving.`
+    : "The local model did not confirm a value from this source.";
+}));
 byId("finishReview").addEventListener("click", run(async () => {
   await api(casePath() + "/verify", "POST", {expected_version: selectedCase.version});
   await refreshCases(selectedCase.id);
@@ -319,7 +329,7 @@ byId("prepareAnalysis").addEventListener("submit", run(async (event) => {
 byId("approveAnalysis").addEventListener("submit", run(async (event) => {
   await api(casePath() + "/analysis/approve", "POST", {
     expected_version: analysisReview.version, digest: analysisReview.digest,
-    restore_references: new FormData(event.target).get("restore") === "yes",
+    restore_fields: new FormData(event.target).getAll("restore"),
   });
   await refreshCases(selectedCase.id);
 }));

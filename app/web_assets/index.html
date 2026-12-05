@@ -54,6 +54,7 @@
       <h2>Case overview</h2>
       <p id="caseSummary"></p>
       <p id="missing"></p>
+      <p id="clarification"></p>
       <form id="upload">
         <label>Document role <select name="role"><option value="purchase">Purchase</option><option value="sale">Sale</option></select></label>
         <label>Invoice file <input name="file" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" required></label>
@@ -85,7 +86,9 @@
         <label>New value <input name="value" maxlength="512"></label>
         <label>Reason <input name="reason" maxlength="512" required></label>
         <button>Save correction</button>
+        <button id="suggestCorrection" type="button">Ask local model for a source candidate</button>
       </form>
+      <p id="candidate" role="status"></p>
       <button id="approve" type="button">Approve this revision</button>
     </section>
     <section id="fraudPanel" hidden>
@@ -110,9 +113,14 @@
       </form>
       <pre id="analysisBody" hidden></pre>
       <form id="approveAnalysis" hidden>
-        <label>Restore invoice references in the local workbook
-          <select name="restore" required><option value="">Choose</option><option value="yes">Yes</option><option value="no">No</option></select>
-        </label>
+        <fieldset>
+          <legend>Restore selected fields in the local workbook</legend>
+          <label><input type="checkbox" name="restore" value="reference"> Invoice reference</label>
+          <label><input type="checkbox" name="restore" value="supplier_name"> Supplier name</label>
+          <label><input type="checkbox" name="restore" value="customer_name"> Customer name</label>
+          <label><input type="checkbox" name="restore" value="supplier_fiscal_ids"> Supplier fiscal IDs</label>
+          <label><input type="checkbox" name="restore" value="customer_fiscal_ids"> Customer fiscal IDs</label>
+        </fieldset>
         <button>Approve this model request</button>
       </form>
       <button id="runAnalysis" type="button" hidden>Send approved request</button>

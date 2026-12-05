@@ -8,7 +8,7 @@ Update this file in each pull request that changes the status of a backlog item 
 |---|---|
 | [#1](https://github.com/assali-mohamed-ali/cmptaflow/issues/1) Demo runtime | Groq returned HTTP 403 for both the approved synthetic smoke request and the read-only model lookup. A successful live request remains pending provider access. |
 | [#8](https://github.com/assali-mohamed-ali/cmptaflow/issues/8) Model dispatch | Verify the approved workflow against live Groq transport. Cloud approval, one-shot dispatch and recovery have automated coverage with a simulated transport. |
-| [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Repeat the acceptance run against live Groq once access works. Both live model modes are required for full acceptance. |
+| [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Verify live Groq, run candidate extraction from a naturally ambiguous scan through the browser, and complete the bounded-agent requirements listed in the architecture report. |
 | [#14](https://github.com/assali-mohamed-ali/cmptaflow/issues/14) Submission | The public base repository is readable anonymously. The source archive, pitch PDF and synthetic workbook are ready for submission. Jury access to the final package, a timed manual comparison for a savings claim, and portal confirmation remain submission steps. |
 
 ## Verified components
@@ -25,13 +25,11 @@ The shared contracts and TND accounting oracle are implemented in [PR #17](https
 | #11, #15, #16 | JSON, both XML fixtures, a native PDF, a scanned PDF, a PNG and a second-layout French JPEG reached review. The French OCR correction preserved its original page and bounding box. |
 | #12 | The same-client workflow loaded verified history from an earlier case. The history rule unit tests cover insufficient history and evidence. |
 
-The merged branch passed 64 automated tests with
-`python -m unittest discover -s tests` on Windows with Python 3.12.10
-(2 tests skipped without the live OCR requirement). A live Chromium rehearsal
-on the demo laptop took 13.9 seconds, including browser launch and approved
-download. It exercised same-case uploads, a source correction, exact revision
-approval, local Ollama analysis, restoration consent, and the seven-sheet
-workbook release.
+The architecture acceptance branch passed 68 automated tests on Windows with
+Python 3.12.10 and live OCR required. The live Chromium rehearsal took 17.2
+seconds and covered eight fixture variants and the approved Ollama-to-Excel
+workflow. See [the architecture compliance report](ARCHITECTURE_COMPLIANCE.md)
+for traceability, negative test evidence and outstanding checks.
 
 The demo workspace runs with `python -m app.web serve` after provisioning a
 client and an accountant session; see the README for the key setup. The

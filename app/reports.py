@@ -37,7 +37,7 @@ def _headings(sheet, names):
     sheet.freeze_panes = "A2"
 
 
-def build_workbook(*, period, analysis, expected, references, findings, decisions, audit):
+def build_workbook(*, period, analysis, expected, references, findings, decisions, audit, restored=None):
     workbook = Workbook()
     workbook.remove(workbook.active)
     overview, invoices, journal, ledger, trial, statements, history = (
@@ -49,11 +49,16 @@ def build_workbook(*, period, analysis, expected, references, findings, decision
     for summary in analysis.summaries:
         _append(overview, (summary.metric_code, Decimal(summary.value)))
 
-    _headings(invoices, ("Invoice", "Direction", "Disposition", "Net TND", "VAT TND", "Gross TND", "Evidence"))
+    restored = restored or {}
+    fields = sorted({field for values in restored.values() for field in values if field != "reference"})
+    _headings(invoices, ("Invoice", "Direction", "Disposition", "Net TND", "VAT TND", "Gross TND", "Evidence",
+                         *(field.replace("_", " ").capitalize() for field in fields)))
     for item in expected:
         amounts = (item.totals.net, item.totals.vat, item.totals.gross) if item.exclusion_reason is None else (None, None, None)
+        extra = [restored.get(item.token, {}).get(field) for field in fields]
         _append(invoices, (
             references[item.token], item.direction, item.exclusion_reason or "included", *amounts, ", ".join(item.evidence_ids),
+            *(", ".join(value) if isinstance(value, list) else value for value in extra),
         ))
 
     _headings(journal, ("Invoice", "Account", "Debit TND", "Credit TND", "Evidence"))

@@ -3,6 +3,7 @@
 import argparse
 import base64
 import binascii
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -13,13 +14,14 @@ from wsgiref.simple_server import WSGIServer, make_server
 from cryptography.exceptions import InvalidTag
 
 from app.document_formats import MAX_DOCUMENT_BYTES
+from app.local_agent import TOOLS
 from app.verification import _encode
 from app.workflow import AccessDenied, Conflict, Workflow
 
 
 ASSETS = Path(__file__).with_name("web_assets")
 CASE_PATH = re.compile(r"/api/cases/([0-9a-f-]{36})(?:/(.*))?")
-INVOICE_PATH = re.compile(r"invoices/([0-9a-f-]{36})(?:/(correct|approve))?")
+INVOICE_PATH = re.compile(r"invoices/([0-9a-f-]{36})(?:/(correct|approve|suggest))?")
 PAGE_PATH = re.compile(r"invoices/([0-9a-f-]{36})/page/([1-6])")
 
 
@@ -64,6 +66,9 @@ def _api(workflow, environ, method, path):
     case_id, action = case_match.groups()
     if method == "GET" and action is None:
         return workflow.snapshot(token, case_id)
+    if method == "GET" and action == "plan":
+        snapshot = workflow.snapshot(token, case_id)
+        return {"plan": snapshot["plan"], "tools": [asdict(tool) for tool in TOOLS.values()]}
     if method == "GET" and action == "audit":
         return workflow.audit(token, case_id)
     if method == "GET" and action == "fraud":
@@ -108,7 +113,7 @@ def _api(workflow, environ, method, path):
         payload = _json_body(environ, "expected_version", "mode")
         return {"version": workflow.prepare_analysis(token, case_id, **payload)}
     if method == "POST" and action == "analysis/approve":
-        payload = _json_body(environ, "expected_version", "digest", "restore_references")
+        payload = _json_body(environ, "expected_version", "digest", "restore_fields")
         return {"version": workflow.approve_analysis(token, case_id, **payload)}
     if method == "POST" and action == "analysis/run":
         payload = _json_body(environ, "expected_version")
@@ -133,6 +138,8 @@ def _api(workflow, environ, method, path):
         if method == "POST" and command == "correct":
             payload = _json_body(environ, "expected_version", "revision", "field", "value", "reason")
             return {"revision": workflow.correct_invoice(token, case_id, invoice_id, **payload)}
+        if method == "POST" and command == "suggest":
+            return workflow.suggest_correction(token, case_id, invoice_id, **_json_body(environ, "field"))
         if method == "POST" and command == "approve":
             payload = _json_body(environ, "expected_version", "revision", "digest")
             return {"version": workflow.approve_invoice(token, case_id, invoice_id, **payload)}
