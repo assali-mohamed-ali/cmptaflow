@@ -15,7 +15,7 @@ Update this file in each pull request that changes the status of a backlog item 
 | [#8](https://github.com/assali-mohamed-ali/cmptaflow/issues/8) Model dispatch | Implement local and cloud adapters, mode-specific approval, one-shot dispatch, and recovery after uncertain delivery. |
 | [#9](https://github.com/assali-mohamed-ali/cmptaflow/issues/9) Analysis validation | Integrate the validator with persisted responses and enforce the controlled retry with fresh cloud approval. |
 | [#10](https://github.com/assali-mohamed-ali/cmptaflow/issues/10) Excel release | Implement scoped restoration, the seven-sheet workbook, preview, digest-bound final approval, and download. |
-| [#11](https://github.com/assali-mohamed-ali/cmptaflow/issues/11) Document formats | Add bounded PDF, OCR, image, and XML ingestion with source previews. |
+| [#11](https://github.com/assali-mohamed-ali/cmptaflow/issues/11) Document formats | The adapter accepts JSON, XML v1, labelled text PDF, scanned PDF, PNG, and JPEG. Wire the safe preview and source evidence into browser review. Verify actual Tesseract output and OCR languages on the demo laptop and run A1, A2, and A13 through the normal upload flow. |
 | [#12](https://github.com/assali-mohamed-ali/cmptaflow/issues/12) Fraud history | Connect the tested history rules to persisted verified records and the review UI. |
 | [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Run A1–A14 through the normal entry points. Cover restart recovery, races, audit failures, unauthorized mutations, workbook safety, and both live model modes. |
 | [#14](https://github.com/assali-mohamed-ali/cmptaflow/issues/14) Submission | Rehearse on the demo laptop, measure impact, verify jury access, inspect the deck and packaging, and confirm submission. |
@@ -27,3 +27,7 @@ Update this file in each pull request that changes the status of a backlog item 
 The shared contracts and TND accounting oracle are implemented in [PR #17](https://github.com/assali-mohamed-ali/cmptaflow/pull/17). The merged component changes cover JSON intake, revision verification, privacy projection, fraud screening and history, and analysis validation.
 
 The combined code passed 25 local tests using `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests`. Live models, OCR, browser flows, and end-to-end acceptance still require verification.
+
+## T11 adapter verification
+
+The adapter tests use real Poppler PDF extraction and rendering and Pillow image decoding. Scanned PDF, PNG, and JPEG extraction use synthetic Tesseract TSV because Tesseract is unavailable in this workspace. The labelled PDF and image profile uses one field per line, for example `direction: purchase` and `lines.0.gross: 119.000`. The XML v1 profile is illustrated by [purchase-invoice.xml](fixtures/purchase-invoice.xml). Runtime dependencies are Poppler (`pdfinfo`, `pdftotext`, `pdftocairo`), Tesseract with the chosen OCR languages, and Pillow.

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<invoice version="1">
+  <direction>purchase</direction>
+  <reference>DEMO-PURCHASE-001</reference>
+  <issued_on>2026-12-01</issued_on>
+  <currency>TND</currency>
+  <supplier>
+    <name>Synthetic Paper Supplier</name>
+    <fiscal_id>DEMO-FISCAL-PURCHASE</fiscal_id>
+  </supplier>
+  <customer>
+    <name>Synthetic Demo Client</name>
+  </customer>
+  <lines>
+    <line>
+      <description>Synthetic stationery</description>
+      <quantity>1</quantity>
+      <unit_price>100.000</unit_price>
+      <discount>0.000</discount>
+      <net>100.000</net>
+      <vat_rate>19</vat_rate>
+      <vat>19.000</vat>
+      <gross>119.000</gross>
+    </line>
+  </lines>
+  <totals>
+    <net>100.000</net>
+    <vat>19.000</vat>
+    <gross>119.000</gross>
+    <vat_by_rate>
+      <rate_item>
+        <rate>19</rate>
+        <value>19.000</value>
+      </rate_item>
+    </vat_by_rate>
+  </totals>
+</invoice>
