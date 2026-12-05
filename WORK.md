@@ -31,3 +31,5 @@ The combined code passed 25 local tests using `PYTHONDONTWRITEBYTECODE=1 python3
 ## T11 adapter verification
 
 The adapter tests use real Poppler PDF extraction and rendering and Pillow image decoding. Scanned PDF, PNG, and JPEG extraction use synthetic Tesseract TSV because Tesseract is unavailable in this workspace. The labelled PDF and image profile uses one field per line, for example `direction: purchase` and `lines.0.gross: 119.000`. The XML v1 profile is illustrated by [purchase-invoice.xml](fixtures/purchase-invoice.xml). Runtime dependencies are Poppler (`pdfinfo`, `pdftotext`, `pdftocairo`), Tesseract with the chosen OCR languages, and Pillow.
+
+Live OCR is mandatory in the document validation workflow. The job installs Tesseract, English language data, Poppler, and the Python dependencies before testing PNG, JPEG, and scanned PDF. Local installation attempts for Tesseract, PyMuPDF, and DefusedXML are blocked by package repository access and disabled privilege escalation. Record the first successful live job here before treating OCR as verified.

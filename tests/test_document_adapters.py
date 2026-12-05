@@ -1,13 +1,14 @@
 from decimal import Decimal
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
 import unittest
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from app import document_adapters as adapters
 from app.contracts import Direction, Observation
@@ -53,12 +54,12 @@ def text_pdf(lines):
     return bytes(output)
 
 
-def raster(lines, format_name):
+def raster(lines, format_name, *, font=None):
     out = BytesIO()
-    with Image.new("RGB", (720, 1050), "white") as image:
+    with Image.new("RGB", (1450, 1650) if font else (720, 1050), "white") as image:
         draw = ImageDraw.Draw(image)
         for index, line in enumerate(lines):
-            draw.text((16, 16 + index * 24), line, fill="black", font_size=17)
+            draw.text((26, 26 + index * (45 if font else 24)), line, fill="black", font=font, font_size=17)
         image.save(out, format=format_name)
     return out.getvalue()
 
@@ -132,6 +133,30 @@ class AdapterTests(unittest.TestCase):
                 self.assertEqual(field.status, Observation.UNCERTAIN)
                 self.assertEqual(field.confidence, Decimal(".78"))
                 self.assertTrue(adapters.source_preview(source).data.startswith(b"\x89PNG"))
+
+    def test_live_ocr_recovers_gross_with_source_coordinates(self):
+        if not shutil.which("tesseract") or not POPPLER:
+            if os.environ.get("COMPTAFLOW_REQUIRE_LIVE_OCR") == "1":
+                self.fail("Live OCR requires Tesseract and Poppler")
+            self.skipTest("Install Tesseract and Poppler to run live OCR")
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 30)
+        rows = (
+            "type: invoice",
+            "direction: purchase",
+            "currency: TND",
+            "lines.0.net: 100.000",
+            "lines.0.vat: 19.000",
+            "lines.0.gross: 119.000",
+            "totals.gross: 119.000",
+        )
+        for kind in ("PNG", "JPEG", "PDF"):
+            with self.subTest(kind=kind):
+                invoice = self.ingest(raster(rows, kind, font=font))
+                self.assertEqual(invoice.declared.gross, Decimal("119.000"))
+                self.assertEqual(invoice.lines[0].gross, Decimal("119.000"))
+                field = next(item for item in invoice.evidence if item.field == "/totals/gross")
+                self.assertEqual(field.source.method, "ocr")
+                self.assertIsNotNone(field.source.box)
 
     def test_invalid_oversized_wrong_role_and_unrecognized_layout(self):
         sources = (
