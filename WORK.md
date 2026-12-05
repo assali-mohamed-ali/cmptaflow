@@ -6,35 +6,44 @@ Update this file in each pull request that changes the status of a backlog item 
 
 | Issue | Remaining |
 |---|---|
-| [#1](https://github.com/assali-mohamed-ali/cmptaflow/issues/1) Demo runtime | Pin the presentation laptop configuration. Verify OCR languages, Ollama structured output, and one approved synthetic cloud request. |
-| [#3](https://github.com/assali-mohamed-ali/cmptaflow/issues/3) Storage and workflow | The SQLite store covers authenticated client scope, encrypted request and extraction artifacts, exact-batch verification, versioned commands, leases, and atomic audit through VERIFIED. Wire these commands into HTTP and browser flows, persist source and revision data, and add downstream transitions, dispatch recovery, and key lifecycle management. |
-| [#4](https://github.com/assali-mohamed-ali/cmptaflow/issues/4) Intake | Connect the tested JSON parser and missing-role checks to a persisted case intake screen and same-case uploads. |
-| [#5](https://github.com/assali-mohamed-ali/cmptaflow/issues/5) Invoice verification | Add authenticated source comparison and durable correction history. Enforce exact revision approval before advancing the persisted workflow. |
-| [#6](https://github.com/assali-mohamed-ali/cmptaflow/issues/6) Privacy | Connect the exact-body freezer and revision-bound maps to durable workflow storage. Supply a recorded local detector verdict and source identifiers. Verify that the live transport sends the approved bytes and that authorized restoration uses the matching map. |
-| [#7](https://github.com/assali-mohamed-ali/cmptaflow/issues/7) Fraud review | Persist findings and reviewer decisions. Connect review to posting eligibility through the workflow and UI. |
-| [#8](https://github.com/assali-mohamed-ali/cmptaflow/issues/8) Model dispatch | Implement local and cloud adapters, mode-specific approval, one-shot dispatch, and recovery after uncertain delivery. |
-| [#9](https://github.com/assali-mohamed-ali/cmptaflow/issues/9) Analysis validation | Integrate the validator with persisted responses and enforce the controlled retry with fresh cloud approval. |
-| [#10](https://github.com/assali-mohamed-ali/cmptaflow/issues/10) Excel release | Implement scoped restoration, the seven-sheet workbook, preview, digest-bound final approval, and download. |
-| [#11](https://github.com/assali-mohamed-ali/cmptaflow/issues/11) Document formats | The adapters cover JSON, XML v1, UBL/TEIF, CII, labelled text PDF, scanned PDF, PNG, and JPEG. Connect the parsers and safe source previews to persisted browser intake and run A1, A2, and A13 through that path. |
-| [#12](https://github.com/assali-mohamed-ali/cmptaflow/issues/12) Fraud history | Connect the tested history rules to persisted verified records and the review UI. |
-| [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Run A1–A14 through the normal entry points. Cover restart recovery, races, audit failures, unauthorized mutations, workbook safety, and both live model modes. |
-| [#14](https://github.com/assali-mohamed-ali/cmptaflow/issues/14) Submission | Rehearse on the demo laptop, measure impact, verify jury access, inspect the deck and packaging, and confirm submission. |
-| [#16](https://github.com/assali-mohamed-ali/cmptaflow/issues/16) OCR layout | Add an additional synthetic layout and verify its evidence anchors and correction path. |
+| [#1](https://github.com/assali-mohamed-ali/cmptaflow/issues/1) Demo runtime | Groq returned HTTP 403 for both the approved synthetic smoke request and the read-only model lookup. A successful live request remains pending provider access. |
+| [#8](https://github.com/assali-mohamed-ali/cmptaflow/issues/8) Model dispatch | Verify the approved workflow against live Groq transport. Cloud approval, one-shot dispatch and recovery have automated coverage with a simulated transport. |
+| [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Repeat the acceptance run against live Groq once access works. Both live model modes are required for full acceptance. |
+| [#14](https://github.com/assali-mohamed-ali/cmptaflow/issues/14) Submission | The public base repository is readable anonymously. The source archive, pitch PDF and synthetic workbook are ready for submission. Jury access to the final package, a timed manual comparison for a savings claim, and portal confirmation remain submission steps. |
 
 ## Verified components
 
-The shared contracts and TND accounting oracle are implemented in [PR #17](https://github.com/assali-mohamed-ali/cmptaflow/pull/17). The merged component changes cover JSON intake, revision verification, privacy projection, fraud screening and history, and analysis validation.
+The shared contracts and TND accounting oracle are implemented in [PR #17](https://github.com/assali-mohamed-ali/cmptaflow/pull/17). The merged component changes cover JSON intake, revision verification, privacy projection, fraud screening and history, analysis validation, scoped workflow storage, bounded document adapters, UBL/TEIF and CII XML profiles, model dispatch and the demo web workspace.
 
-The offline invoice smoke test runs JSON intake, correction, exact-revision approval, duplicate disposition, request freezing, and response validation together. It uses a synthetic model response and verifies six postings, TND 357.000 on each side, and TND 100.000 invoice profit. Use opaque document IDs because the conservative canary scan can reject IDs that match fixed request text.
+| Issue | Verification |
+|---|---|
+| #1 | Python 3.12.10, Ollama 0.40.21 with the full `qwen2.5:7b` digest, Tesseract 5.5.3, the `demo-tnd-v1` accounting policy, and Groq `openai/gpt-oss-20b` are pinned in `config/demo.toml`. Live Ollama and French and Arabic OCR prerequisites passed. |
+| #3–#5 | Scoped sessions, restart persistence, encrypted sources, stale revisions, audit rollback, write races, and lease expiry passed automated checks. The workspace supports case intake, same-case uploads, original source comparison, and exact revision approval. |
+| #6–#7 | Persisted fraud dispositions control posting. The workflow encrypts the token map and scans the exact minimized request after exclusions. Tests verify excluded amounts stay out of the projection and stale approvals fail. |
+| #8–#9 | Provider requests and replies persist with digests. Tests verify reservation before transport, timeout recovery without automatic resending, a single fresh approval for retry, and independent validation against the accounting contract. |
+| #10 | The seven-sheet workbook passed release tests for reference restoration consent, spreadsheet formula safety, cross-client access denial, stale digests, and exact byte download. |
+| #11, #15, #16 | JSON, both XML fixtures, a native PDF, a scanned PDF, a PNG and a second-layout French JPEG reached review. The French OCR correction preserved its original page and bounding box. |
+| #12 | The same-client workflow loaded verified history from an earlier case. The history rule unit tests cover insufficient history and evidence. |
 
-The SQLite workflow tests cover client scope, concurrent commands, leases, exact-batch approval, and audit rollback.
+The merged branch passed 64 automated tests with
+`python -m unittest discover -s tests` on Windows with Python 3.12.10
+(2 tests skipped without the live OCR requirement). A live Chromium rehearsal
+on the demo laptop took 13.9 seconds, including browser launch and approved
+download. It exercised same-case uploads, a source correction, exact revision
+approval, local Ollama analysis, restoration consent, and the seven-sheet
+workbook release.
 
-T15 adds bounded UBL/TEIF and UN/CEFACT CII normalization with profile-specific evidence pointers and malformed-profile coverage.
+The demo workspace runs with `python -m app.web serve` after provisioning a
+client and an accountant session; see the README for the key setup. The
+`app.workflow` demo engine and the `app.workflow_store` scoped storage layer
+are both retained.
 
 ## T11 adapter verification
 
-The adapter tests use real Poppler PDF extraction and rendering, Pillow image decoding, and both synthetic TSV and live Tesseract output. The labelled PDF and image profile uses one field per line, for example `direction: purchase` and `lines.0.gross: 119.000`. The XML v1 profile is illustrated by [purchase-invoice.xml](fixtures/purchase-invoice.xml). Runtime dependencies are Poppler (`pdfinfo`, `pdftotext`, `pdftocairo`), Tesseract with the chosen OCR languages, and Pillow.
+The adapter tests use real Poppler PDF extraction and rendering, Pillow image decoding, and both synthetic TSV and live Tesseract output. The labelled PDF and image profile uses one field per line, for example `direction: purchase` and `lines.0.gross: 119.000`. The ComptaFlow XML v1 profile is illustrated by [purchase-invoice.xml](fixtures/purchase-invoice.xml); [purchase-invoice-cf.xml](fixtures/purchase-invoice-cf.xml) covers the namespaced variant. Runtime dependencies are Poppler (`pdfinfo`, `pdftotext`, `pdftocairo`), Tesseract with the chosen OCR languages, and Pillow.
 
-Live OCR is mandatory in the document validation workflow. [The branch validation job](https://github.com/assali-mohamed-ali/cmptaflow/actions/runs/47571492650) ran real OCR for PNG, JPEG, and scanned PDF using Tesseract 5.3.4 and English language data.
+Live OCR is mandatory in the document validation workflow. [The branch validation job](https://github.com/assali-mohamed-ali/cmptaflow/actions/runs/47571492650) ran real OCR for PNG, JPEG, and scanned PDF using Tesseract 5.3.4 and English language data. `COMPTAFLOW_REQUIRE_LIVE_OCR=1` requires the real raster tests.
 
-The integration of PRs #24–#27 passed all 53 local tests on Windows with Python 3.12.10, Poppler 26.09.0 and Tesseract 5.5.3 with English data. `COMPTAFLOW_REQUIRE_LIVE_OCR=1` required the real raster tests.
+Review the synthetic runtime probe without a credential using
+`python -m scripts.probe_demo cloud-preview`. Set `GROQ_API_KEY` only in the
+runtime environment.

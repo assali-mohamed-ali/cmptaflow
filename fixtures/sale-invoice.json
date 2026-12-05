@@ -1,0 +1,15 @@
+{
+  "type": "invoice",
+  "direction": "sale",
+  "reference": "DEMO-SALE-001",
+  "issued_on": "2026-12-02",
+  "currency": "TND",
+  "supplier": {"name": "Synthetic Demo Client"},
+  "customer": {"name": "Synthetic Stationery Customer"},
+  "lines": [
+    {"description": "Synthetic stationery", "quantity": "1", "unit_price": "200.000",
+     "discount": "0.000", "net": "200.000", "vat_rate": "19", "vat": "38.000", "gross": "238.000"}
+  ],
+  "totals": {"net": "200.000", "vat": "38.000", "gross": "238.000",
+             "vat_by_rate": [{"rate": "19", "value": "38.000"}]}
+}

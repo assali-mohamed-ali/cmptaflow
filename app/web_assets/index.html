@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ComptaFlow · Invoice workspace</title>
+  <style>
+    :root { color-scheme: light; font: 16px system-ui, sans-serif; background: #f1f1e8; color: #172d27; }
+    body { margin: 0; }
+    header { background: #153f36; color: #fff; padding: 1.5rem max(1rem, calc((100vw - 1120px)/2)); }
+    h1 { margin: 0; font-size: 1.65rem; }
+    h2 { margin: 0 0 1rem; font-size: 1.25rem; }
+    h3 { margin-bottom: .5rem; }
+    main { max-width: 1120px; margin: auto; padding: 1rem; display: grid; gap: 1rem; }
+    section { padding: 1.25rem; border: 1px solid #bcc9be; background: #fff; border-radius: .65rem; }
+    form, .actions { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-bottom: .75rem; }
+    label { display: grid; gap: .4rem; max-width: 100%; }
+    input, select, button { font: inherit; padding: .55rem .7rem; border: 1px solid #657b73; border-radius: .35rem; }
+    button { background: #19614d; color: #fff; cursor: pointer; }
+    button:disabled { background: #63736b; cursor: default; }
+    input[type=password] { width: min(22rem, 68vw); }
+    pre { overflow: auto; max-height: 26rem; padding: .8rem; background: #f5f7f5; font-size: .83rem; }
+    .comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; }
+    .invoice { display: flex; gap: 1rem; align-items: center; justify-content: space-between; border-top: 1px solid #d4ddd6; padding: .55rem 0; }
+    .source-image { position: relative; width: fit-content; max-width: 100%; margin: .75rem 0; }
+    .source-image img { display: block; max-width: 100%; }
+    #sourceBox { position: absolute; box-sizing: border-box; border: 2px solid #13704f; background: #61d69e33; }
+    #status { margin: 0; min-height: 1.4em; }
+    :focus-visible { outline: 3px solid #8a5900; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+  </style>
+  <script src="/workspace.js" defer></script>
+</head>
+<body>
+  <header><h1>ComptaFlow invoice workspace</h1></header>
+  <main>
+    <section aria-label="Session">
+      <form id="login">
+        <label>Session token <input id="token" type="password" autocomplete="off" required></label>
+        <button>Open workspace</button><button id="logout" type="button" hidden>Sign out</button>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+    </section>
+    <section id="intake" hidden>
+      <h2>Cases</h2>
+      <form id="create">
+        <label>Client request <input name="request" maxlength="512" placeholder="Analyze purchase and sales invoices" required></label>
+        <label>Reporting month <input name="period" type="month" required></label>
+        <button>Create case</button>
+      </form>
+      <label>Open a case <select id="caseList"></select></label>
+    </section>
+    <section id="casePanel" hidden>
+      <h2>Case overview</h2>
+      <p id="caseSummary"></p>
+      <p id="missing"></p>
+      <form id="upload">
+        <label>Document role <select name="role"><option value="purchase">Purchase</option><option value="sale">Sale</option></select></label>
+        <label>Invoice file <input name="file" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" required></label>
+        <button>Attach invoice</button>
+      </form>
+      <div id="invoices"></div>
+      <div class="actions">
+        <button id="finishReview" type="button" hidden>Complete verification</button>
+        <button id="startScreening" type="button" hidden>Screen for fraud indicators</button>
+        <button id="showAudit" type="button" hidden>Show audit events</button>
+      </div>
+      <pre id="audit" hidden></pre>
+    </section>
+    <section id="reviewPanel" hidden>
+      <h2>Invoice review</h2>
+      <div class="comparison">
+        <div>
+          <h3>Original source</h3>
+          <div id="sourceVisual" hidden>
+            <label>Source evidence <select id="sourceAnchor"></select></label>
+            <div class="source-image"><img id="sourceImage" alt="Original invoice page"><span id="sourceBox" aria-hidden="true"></span></div>
+          </div>
+          <pre id="source"></pre>
+        </div>
+        <div><h3>Current revision and evidence</h3><pre id="revision"></pre></div>
+      </div>
+      <form id="correction">
+        <label>Field path <input name="field" placeholder="/totals/gross" required></label>
+        <label>New value <input name="value" maxlength="512"></label>
+        <label>Reason <input name="reason" maxlength="512" required></label>
+        <button>Save correction</button>
+      </form>
+      <button id="approve" type="button">Approve this revision</button>
+    </section>
+    <section id="fraudPanel" hidden>
+      <h2>Fraud review</h2>
+      <p id="historyStatus"></p>
+      <div id="findings"></div>
+      <button id="finishFraud" type="button">Complete fraud review</button>
+      <button id="preparePrivacy" type="button" hidden>Prepare protected projection</button>
+    </section>
+    <section id="privacyPanel" hidden>
+      <h2>Privacy review</h2>
+      <p id="privacyStatus"></p>
+      <pre id="privacyBody"></pre>
+      <button id="approvePrivacy" type="button">Approve this projection</button>
+    </section>
+    <section id="analysisPanel" hidden>
+      <h2>Model analysis</h2>
+      <p id="analysisStatus"></p>
+      <form id="prepareAnalysis">
+        <label>Mode <select name="mode"><option value="local">Local Ollama</option><option value="cloud">Cloud Groq</option></select></label>
+        <button>Prepare model request</button>
+      </form>
+      <pre id="analysisBody" hidden></pre>
+      <form id="approveAnalysis" hidden>
+        <label>Restore invoice references in the local workbook
+          <select name="restore" required><option value="">Choose</option><option value="yes">Yes</option><option value="no">No</option></select>
+        </label>
+        <button>Approve this model request</button>
+      </form>
+      <button id="runAnalysis" type="button" hidden>Send approved request</button>
+      <button id="recoverAnalysis" type="button" hidden>Recover expired dispatch</button>
+      <button id="prepareWorkbook" type="button" hidden>Prepare workbook</button>
+    </section>
+    <section id="workbookPanel" hidden>
+      <h2>Workbook</h2>
+      <p id="workbookDigest"></p>
+      <div id="workbookSheets"></div>
+      <div class="actions">
+        <button id="approveWorkbook" type="button" hidden>Approve workbook</button>
+        <button id="releaseWorkbook" type="button" hidden>Release this exact workbook</button>
+        <button id="downloadWorkbook" type="button" hidden>Download Excel workbook</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
