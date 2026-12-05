@@ -15,11 +15,10 @@ Update this file in each pull request that changes the status of a backlog item 
 | [#8](https://github.com/assali-mohamed-ali/cmptaflow/issues/8) Model dispatch | Implement local and cloud adapters, mode-specific approval, one-shot dispatch, and recovery after uncertain delivery. |
 | [#9](https://github.com/assali-mohamed-ali/cmptaflow/issues/9) Analysis validation | Integrate the validator with persisted responses and enforce the controlled retry with fresh cloud approval. |
 | [#10](https://github.com/assali-mohamed-ali/cmptaflow/issues/10) Excel release | Implement scoped restoration, the seven-sheet workbook, preview, digest-bound final approval, and download. |
-| [#11](https://github.com/assali-mohamed-ali/cmptaflow/issues/11) Document formats | The adapter accepts JSON, XML v1, labelled text PDF, scanned PDF, PNG, and JPEG. Wire the safe preview and source evidence into browser review. Verify the demo laptop language configuration and run A1, A2, and A13 through the normal upload flow. Real English OCR passed in CI. |
+| [#11](https://github.com/assali-mohamed-ali/cmptaflow/issues/11) Document formats | The adapters cover JSON, XML v1, UBL/TEIF, CII, labelled text PDF, scanned PDF, PNG, and JPEG. Connect the parsers and safe source previews to persisted browser intake and run A1, A2, and A13 through that path. |
 | [#12](https://github.com/assali-mohamed-ali/cmptaflow/issues/12) Fraud history | Connect the tested history rules to persisted verified records and the review UI. |
 | [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Run A1–A14 through the normal entry points. Cover restart recovery, races, audit failures, unauthorized mutations, workbook safety, and both live model modes. |
 | [#14](https://github.com/assali-mohamed-ali/cmptaflow/issues/14) Submission | Rehearse on the demo laptop, measure impact, verify jury access, inspect the deck and packaging, and confirm submission. |
-| [#15](https://github.com/assali-mohamed-ali/cmptaflow/issues/15) Second XML profile | Add an additional profile once a representative synthetic fixture is available. |
 | [#16](https://github.com/assali-mohamed-ali/cmptaflow/issues/16) OCR layout | Add an additional synthetic layout and verify its evidence anchors and correction path. |
 
 ## Verified components
@@ -29,6 +28,8 @@ The shared contracts and TND accounting oracle are implemented in [PR #17](https
 The offline invoice smoke test runs JSON intake, correction, exact-revision approval, duplicate disposition, request freezing, and response validation together. It uses a synthetic model response and verifies six postings, TND 357.000 on each side, and TND 100.000 invoice profit. Use opaque document IDs because the conservative canary scan can reject IDs that match fixed request text.
 
 The SQLite workflow tests cover client scope, concurrent commands, leases, exact-batch approval, and audit rollback.
+
+T15 adds bounded UBL/TEIF and UN/CEFACT CII normalization with profile-specific evidence pointers and malformed-profile coverage.
 
 ## T11 adapter verification
 
