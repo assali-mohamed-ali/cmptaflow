@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Invoice xmlns="urn:comptaflow:invoice:1">
+  <direction>purchase</direction><reference>DEMO-XML-001</reference>
+  <issued_on>2026-12-01</issued_on><currency>TND</currency>
+  <supplier><name>Synthetic Paper Supplier</name></supplier>
+  <customer><name>Synthetic Demo Client</name></customer>
+  <lines><line>
+    <description>Synthetic stationery</description><quantity>1</quantity>
+    <unit_price>100.000</unit_price><discount>0.000</discount><net>100.000</net>
+    <vat_rate>19</vat_rate><vat>19.000</vat><gross>119.000</gross>
+  </line></lines>
+  <totals><net>100.000</net><vat>19.000</vat><gross>119.000</gross>
+    <tax><rate>19</rate><value>19.000</value></tax>
+  </totals>
+</Invoice>

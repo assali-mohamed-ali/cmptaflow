@@ -1,0 +1,17 @@
+python_version = "3.12.10"
+accounting_policy = "demo-tnd-v1"
+ledger_fixture = "fixtures/ledger-oracle.json"
+
+[ollama]
+version = "0.40.21"
+model = "qwen2.5:7b"
+digest = "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e"
+timeout_seconds = 120
+
+[ocr]
+version = "5.5.3"
+languages = ["fra", "ara"]
+
+[cloud]
+model = "openai/gpt-oss-20b"
+timeout_seconds = 30

@@ -10,7 +10,8 @@ import unicodedata
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from app.contracts import Direction, Invoice, ProtectedCase, ProtectedInvoice, ProtectedLine
+from app.contracts import Direction, Invoice, ProtectedCase, ProtectedFinding, ProtectedInvoice, ProtectedLine
+from app.fraud import Decision, Rule
 
 TASK = "invoice_analysis"
 POLICY_VERSION = "invoice-minimization-v1"
@@ -96,7 +97,9 @@ def _scan(payload, values):
             raise ValueError("Protected payload contains a source identifier")
 
 
-def build_draft(invoices, *, client_id, case_id, revision, key, verified_revisions):
+def build_draft(
+    invoices, *, client_id, case_id, revision, key, verified_revisions, exclusions=(), reviewed_findings=(),
+):
     """Build, scan, and freeze a minimal TND task after revision verification."""
     invoices = tuple(invoices)
     if not invoices or revision < 1:
@@ -107,16 +110,24 @@ def build_draft(invoices, *, client_id, case_id, revision, key, verified_revisio
     if len(key) != 32:
         raise ValueError("Expected a 256-bit key")
     case_key = hmac.digest(key, _canonical([POLICY_VERSION, client_id, case_id, "tokens"]), "sha256")
+    exclusions = frozenset(exclusions)
+    if not exclusions.issubset(current_revisions):
+        raise ValueError("Invalid excluded invoice revision")
     reverse, projected = {}, []
+    invoice_tokens = {}
     for invoice in invoices:
         if not isinstance(invoice, Invoice) or (invoice.client_id, invoice.case_id) != (client_id, case_id):
             raise ValueError("Invoice belongs to another case")
         if invoice.currency != "TND" or invoice.direction not in (Direction.PURCHASE, Direction.SALE):
             raise ValueError("Unsupported invoice currency or role")
         token = _token(case_key, reverse, "invoice", invoice.id)
+        invoice_tokens[(invoice.id, invoice.revision)] = token
         evidence_ids = tuple(_token(case_key, reverse, "evidence", link.id) for link in invoice.evidence)
         if not evidence_ids or not invoice.lines:
             raise ValueError("Invoice requires sourced lines")
+        if (invoice.id, invoice.revision) in exclusions:
+            projected.append(ProtectedInvoice(token, invoice.direction, "excluded", None, ()))
+            continue
         lines = tuple(
             ProtectedLine(_amount(line.net), _amount(line.vat_rate), _amount(line.vat), _amount(line.gross), evidence_ids)
             for line in invoice.lines
@@ -124,7 +135,10 @@ def build_draft(invoices, *, client_id, case_id, revision, key, verified_revisio
         # This task needs invoice amounts and roles. Party identities stay local.
         projected.append(ProtectedInvoice(token, invoice.direction, invoice.direction.value, None, lines))
 
-    protected = ProtectedCase(1, (TASK,), "TND", None, tuple(projected), ())
+    findings = tuple(ProtectedFinding(
+        Rule(rule), Decision(decision), tuple(invoice_tokens[item] for item in revisions if item in invoice_tokens),
+    ) for rule, decision, revisions in reviewed_findings)
+    protected = ProtectedCase(1, (TASK,), "TND", None, tuple(projected), findings)
     body = _canonical(asdict(protected))
     _scan(body, (value for invoice in invoices for value in _values(invoice)))
     encrypted = _encrypt(key, reverse, _aad(client_id, case_id, revision))
