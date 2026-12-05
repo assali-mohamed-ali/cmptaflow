@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 from hashlib import sha256
+import hmac
 import json
 import secrets
 import unicodedata
@@ -57,19 +58,22 @@ def decrypt_map(key, ciphertext, *, client_id, case_id, revision):
     return json.loads(AESGCM(key).decrypt(ciphertext[:12], ciphertext[12:], aad))
 
 
-def _token(mapping, reverse, kind, value):
-    identity = (kind, _normalize(value))
-    if identity not in mapping:
-        token = kind + "_" + secrets.token_hex(16)
-        while token in reverse:
-            token = kind + "_" + secrets.token_hex(16)
-        mapping[identity] = token
-        reverse[token] = {"type": kind, "value": value}
-    return mapping[identity]
+def _token(case_key, reverse, kind, value):
+    # Local object IDs are opaque and case-sensitive. A keyed token remains
+    # stable across revisions without carrying identity across cases.
+    token = kind + "_" + hmac.digest(case_key, _canonical([kind, value]), "sha256").hex()[:32]
+    identity = {"type": kind, "value": value}
+    if reverse.setdefault(token, identity) != identity:
+        raise ValueError("Protected token collision")
+    return token
 
 
 def _values(invoice):
+    yield invoice.id
+    yield invoice.document_id
     yield invoice.reference
+    yield from (link.id for link in invoice.evidence)
+    yield from (line.description for line in invoice.lines)
     for party in (invoice.supplier, invoice.customer):
         if party is not None:
             yield party.name
@@ -100,14 +104,17 @@ def build_draft(invoices, *, client_id, case_id, revision, key, verified_revisio
     current_revisions = {(invoice.id, invoice.revision) for invoice in invoices}
     if current_revisions != set(verified_revisions) or len({invoice.id for invoice in invoices}) != len(invoices):
         raise ValueError("Expected exactly one verified revision per invoice")
-    mapping, reverse, projected = {}, {}, []
+    if len(key) != 32:
+        raise ValueError("Expected a 256-bit key")
+    case_key = hmac.digest(key, _canonical([POLICY_VERSION, client_id, case_id, "tokens"]), "sha256")
+    reverse, projected = {}, []
     for invoice in invoices:
         if not isinstance(invoice, Invoice) or (invoice.client_id, invoice.case_id) != (client_id, case_id):
             raise ValueError("Invoice belongs to another case")
         if invoice.currency != "TND" or invoice.direction not in (Direction.PURCHASE, Direction.SALE):
             raise ValueError("Unsupported invoice currency or role")
-        token = _token(mapping, reverse, "invoice", invoice.id)
-        evidence_ids = tuple(_token(mapping, reverse, "evidence", link.id) for link in invoice.evidence)
+        token = _token(case_key, reverse, "invoice", invoice.id)
+        evidence_ids = tuple(_token(case_key, reverse, "evidence", link.id) for link in invoice.evidence)
         if not evidence_ids or not invoice.lines:
             raise ValueError("Invoice requires sourced lines")
         lines = tuple(
