@@ -7,7 +7,7 @@ Update this file in each pull request that changes the status of a backlog item 
 | Issue | Remaining |
 |---|---|
 | [#1](https://github.com/assali-mohamed-ali/cmptaflow/issues/1) Demo runtime | Pin the presentation laptop configuration. Verify OCR languages, Ollama structured output, and one approved synthetic cloud request. |
-| [#3](https://github.com/assali-mohamed-ali/cmptaflow/issues/3) Storage and workflow | Add authenticated client-scoped storage, durable workflow transitions, encrypted artifacts, concurrency controls, worker leases, and audit events. |
+| [#3](https://github.com/assali-mohamed-ali/cmptaflow/issues/3) Storage and workflow | The SQLite store covers authenticated client scope, encrypted request and extraction artifacts, exact-batch verification, versioned commands, leases, and atomic audit through VERIFIED. Wire these commands into HTTP and browser flows, persist source and revision data, and add downstream transitions, dispatch recovery, and key lifecycle management. |
 | [#4](https://github.com/assali-mohamed-ali/cmptaflow/issues/4) Intake | Connect the tested JSON parser and missing-role checks to a persisted case intake screen and same-case uploads. |
 | [#5](https://github.com/assali-mohamed-ali/cmptaflow/issues/5) Invoice verification | Add authenticated source comparison and durable correction history. Enforce exact revision approval before advancing the persisted workflow. |
 | [#6](https://github.com/assali-mohamed-ali/cmptaflow/issues/6) Privacy | Connect the exact-body freezer and revision-bound maps to durable workflow storage. Supply a recorded local detector verdict and source identifiers. Verify that the live transport sends the approved bytes and that authorized restoration uses the matching map. |
@@ -26,6 +26,6 @@ Update this file in each pull request that changes the status of a backlog item 
 
 The shared contracts and TND accounting oracle are implemented in [PR #17](https://github.com/assali-mohamed-ali/cmptaflow/pull/17). The merged component changes cover JSON intake, revision verification, privacy projection, fraud screening and history, and analysis validation.
 
-The combined code passed 30 local tests using `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests`. Live models, OCR, browser flows, and end-to-end acceptance still require verification.
-
 The offline invoice smoke test runs JSON intake, correction, exact-revision approval, duplicate disposition, request freezing, and response validation together. It uses a synthetic model response and verifies six postings, TND 357.000 on each side, and TND 100.000 invoice profit. Use opaque document IDs because the conservative canary scan can reject IDs that match fixed request text.
+
+The SQLite workflow tests cover client scope, concurrent commands, leases, exact-batch approval, and audit rollback.
