@@ -10,7 +10,7 @@ Update this file in each pull request that changes the status of a backlog item 
 | [#3](https://github.com/assali-mohamed-ali/cmptaflow/issues/3) Storage and workflow | Add authenticated client-scoped storage, durable workflow transitions, encrypted artifacts, concurrency controls, worker leases, and audit events. |
 | [#4](https://github.com/assali-mohamed-ali/cmptaflow/issues/4) Intake | Connect the tested JSON parser and missing-role checks to a persisted case intake screen and same-case uploads. |
 | [#5](https://github.com/assali-mohamed-ali/cmptaflow/issues/5) Invoice verification | Add authenticated source comparison and durable correction history. Enforce exact revision approval before advancing the persisted workflow. |
-| [#6](https://github.com/assali-mohamed-ali/cmptaflow/issues/6) Privacy | Persist maps and bind them to revisions. Add privacy risk review and scan the exact provider request after dispositions are applied. |
+| [#6](https://github.com/assali-mohamed-ali/cmptaflow/issues/6) Privacy | Connect the exact-body freezer and revision-bound maps to durable workflow storage. Supply a recorded local detector verdict and source identifiers. Verify that the live transport sends the approved bytes and that authorized restoration uses the matching map. |
 | [#7](https://github.com/assali-mohamed-ali/cmptaflow/issues/7) Fraud review | Persist findings and reviewer decisions. Connect review to posting eligibility through the workflow and UI. |
 | [#8](https://github.com/assali-mohamed-ali/cmptaflow/issues/8) Model dispatch | Implement local and cloud adapters, mode-specific approval, one-shot dispatch, and recovery after uncertain delivery. |
 | [#9](https://github.com/assali-mohamed-ali/cmptaflow/issues/9) Analysis validation | Integrate the validator with persisted responses and enforce the controlled retry with fresh cloud approval. |
@@ -26,4 +26,4 @@ Update this file in each pull request that changes the status of a backlog item 
 
 The shared contracts and TND accounting oracle are implemented in [PR #17](https://github.com/assali-mohamed-ali/cmptaflow/pull/17). The merged component changes cover JSON intake, revision verification, privacy projection, fraud screening and history, and analysis validation.
 
-The combined code passed 25 local tests using `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests`. Live models, OCR, browser flows, and end-to-end acceptance still require verification.
+The combined code passed 29 local tests using `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests`. Live models, OCR, browser flows, and end-to-end acceptance still require verification.
