@@ -1,0 +1,366 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+let token = "";
+let selectedCase = null;
+let review = null;
+let privacyReview = null;
+let analysisReview = null;
+let workbook = null;
+let sourceUrl = null;
+
+async function api(path, method = "GET", payload, headers = {}) {
+  const options = {method, headers: {Authorization: "Bearer " + token, ...headers}};
+  if (payload instanceof File) {
+    options.body = payload;
+  } else if (payload !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(payload);
+  }
+  const result = await fetch(path, options);
+  const body = await result.json();
+  if (!result.ok) throw new Error(body.error || "The request failed.");
+  return body;
+}
+
+function run(action) {
+  return async (event) => {
+    event.preventDefault();
+    byId("status").textContent = "";
+    try {
+      await action(event);
+    } catch (error) {
+      byId("status").textContent = error.message;
+    }
+  };
+}
+
+const casePath = () => "/api/cases/" + selectedCase.id;
+const invoicePath = (id) => casePath() + "/invoices/" + id;
+
+async function openCase(id) {
+  selectedCase = await api("/api/cases/" + id);
+  const item = selectedCase;
+  const reviewer = item.role === "reviewer";
+  byId("casePanel").hidden = false;
+  byId("reviewPanel").hidden = true;
+  byId("fraudPanel").hidden = true;
+  byId("privacyPanel").hidden = true;
+  byId("analysisPanel").hidden = true;
+  byId("workbookPanel").hidden = true;
+  byId("audit").hidden = true;
+  byId("caseSummary").textContent = `${item.period} · ${item.state} · ${item.request}`;
+  byId("missing").textContent = item.missing_roles.length
+    ? "Missing invoice roles: " + item.missing_roles.join(", ") : "Required invoice roles are present.";
+  byId("upload").hidden = !["intake", "review"].includes(item.state);
+  byId("finishReview").hidden = !reviewer || item.state !== "review";
+  byId("startScreening").hidden = !reviewer || item.state !== "verified";
+  byId("finishReview").disabled = item.missing_roles.length > 0 || item.invoices.some((invoice) => !invoice.verified);
+  byId("showAudit").hidden = !reviewer;
+  byId("invoices").replaceChildren();
+  for (const invoice of item.invoices) {
+    const row = document.createElement("div");
+    row.className = "invoice";
+    const summary = document.createElement("span");
+    summary.textContent = `${invoice.direction} · ${invoice.reference || "No reference"} · revision ${invoice.revision} · ${invoice.verified ? "verified" : "awaiting review"}`;
+    row.append(summary);
+    if (reviewer) {
+      const button = document.createElement("button");
+      button.textContent = "Review source";
+      button.addEventListener("click", run(() => openInvoice(invoice.id)));
+      row.append(button);
+    }
+    byId("invoices").append(row);
+  }
+  if (reviewer && ["fraud_review", "fraud_complete", "privacy_review", "privacy_approved"].includes(item.state)) {
+    await showFraud();
+  }
+  if (reviewer && ["privacy_review", "privacy_approved"].includes(item.state)) {
+    privacyReview = await api(casePath() + "/privacy");
+    byId("privacyStatus").textContent = `SHA-256 ${privacyReview.digest}`;
+    byId("privacyBody").textContent = JSON.stringify(JSON.parse(privacyReview.body), null, 2);
+    byId("approvePrivacy").hidden = item.state !== "privacy_review";
+    byId("privacyPanel").hidden = false;
+  }
+  if (reviewer && (item.state === "privacy_approved" || item.state.startsWith("analysis_"))) await showAnalysis();
+  if (item.state === "released" || (reviewer && ["report_review", "release_review"].includes(item.state))) {
+    await showWorkbook(reviewer);
+  }
+}
+
+async function refreshCases(id) {
+  const list = byId("caseList");
+  const cases = await api("/api/cases");
+  list.replaceChildren(new Option("Choose a case", ""));
+  for (const item of cases) {
+    list.add(new Option(`${item.period} · ${item.state} · ${item.id.slice(0, 8)}`, item.id));
+  }
+  list.value = id || "";
+  if (id) await openCase(id);
+}
+
+async function openInvoice(id) {
+  review = await api(invoicePath(id));
+  byId("source").textContent = JSON.stringify(review.source, null, 2);
+  byId("revision").textContent = JSON.stringify(review.invoice, null, 2);
+  byId("correction").reset();
+  byId("approve").disabled = selectedCase.state !== "review" ||
+    selectedCase.invoices.find((invoice) => invoice.id === id).verified;
+  byId("reviewPanel").hidden = false;
+  const selection = byId("sourceAnchor");
+  const positioned = review.invoice.evidence.filter((item) => item.source.page && item.source.box);
+  selection.replaceChildren(...positioned.map((item) =>
+    new Option(`${item.field} · page ${item.source.page} · ${item.status}`, item.id)));
+  byId("sourceVisual").hidden = positioned.length === 0;
+  if (positioned.length) await showSourceAnchor();
+}
+
+async function showSourceAnchor() {
+  const id = byId("sourceAnchor").value;
+  const anchor = review.invoice.evidence.find((item) => item.id === id).source;
+  const response = await fetch(invoicePath(review.invoice.id) + "/page/" + anchor.page, {
+    headers: {Authorization: "Bearer " + token},
+  });
+  if (!response.ok) throw new Error((await response.json()).error);
+  if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+  sourceUrl = URL.createObjectURL(await response.blob());
+  byId("sourceImage").src = sourceUrl;
+  const [left, top, right, bottom] = anchor.box.map(Number);
+  Object.assign(byId("sourceBox").style, {
+    left: `${100 * left}%`, top: `${100 * top}%`,
+    width: `${100 * (right - left)}%`, height: `${100 * (bottom - top)}%`,
+  });
+}
+byId("sourceAnchor").addEventListener("change", run(showSourceAnchor));
+
+async function showFraud() {
+  const report = await api(casePath() + "/fraud");
+  const decisions = new Map(report.dispositions.map((decision) => [decision.finding_id, decision]));
+  const pending = selectedCase.state === "fraud_review";
+  const findings = byId("findings");
+  findings.replaceChildren();
+  byId("historyStatus").textContent =
+    `${report.findings.length} findings · ${report.insufficient_history.length} checks had insufficient history`;
+  for (const finding of report.findings) {
+    const item = document.createElement("article");
+    const title = document.createElement("h3");
+    title.textContent = finding.rule.replaceAll("_", " ") + " · " + finding.risk;
+    const detail = document.createElement("p");
+    detail.textContent = `Observed ${finding.observed}. Expected ${finding.expected}.`;
+    const evidence = document.createElement("details");
+    const label = document.createElement("summary");
+    label.textContent = "Evidence references";
+    const references = document.createElement("pre");
+    references.textContent = finding.evidence_ids.join("\n");
+    evidence.append(label, references);
+    item.append(title, detail, evidence);
+    const decision = decisions.get(finding.id);
+    if (decision) {
+      const text = document.createElement("p");
+      text.textContent = `${decision.decision} by ${decision.reviewer} · ${decision.reason}`;
+      item.append(text);
+    } else if (pending) {
+      const form = document.createElement("form");
+      const choice = document.createElement("select");
+      choice.setAttribute("aria-label", "Disposition");
+      if (!finding.blocks_posting) choice.add(new Option("Dismiss", "dismiss"));
+      choice.add(new Option("Exclude invoice", "exclude"));
+      const reason = document.createElement("input");
+      reason.placeholder = "Reviewer reason";
+      reason.setAttribute("aria-label", "Reviewer reason");
+      reason.required = true;
+      reason.maxLength = 512;
+      const button = document.createElement("button");
+      button.textContent = "Record disposition";
+      form.append(choice, reason, button);
+      form.addEventListener("submit", run(async () => {
+        await api(casePath() + "/fraud/disposition", "POST", {
+          expected_version: report.version, finding_id: finding.id, decision: choice.value, reason: reason.value,
+        });
+        await openCase(selectedCase.id);
+      }));
+      item.append(form);
+    }
+    findings.append(item);
+  }
+  byId("finishFraud").hidden = !pending;
+  byId("finishFraud").disabled = decisions.size !== report.findings.length;
+  byId("preparePrivacy").hidden = selectedCase.state !== "fraud_complete";
+  byId("fraudPanel").hidden = false;
+}
+
+async function showAnalysis() {
+  const state = selectedCase.state;
+  analysisReview = state === "privacy_approved" ? null : await api(casePath() + "/analysis");
+  byId("analysisPanel").hidden = false;
+  byId("analysisBody").hidden = !analysisReview;
+  byId("analysisStatus").textContent = analysisReview
+    ? `${state.replaceAll("_", " ")} · attempt ${analysisReview.attempt} · ${analysisReview.model} · ${analysisReview.destination} · SHA-256 ${analysisReview.digest}`
+    : "Choose where to run the analysis.";
+  if (analysisReview) byId("analysisBody").textContent = JSON.stringify(JSON.parse(analysisReview.body), null, 2);
+  byId("prepareAnalysis").hidden = state !== "privacy_approved" &&
+    !(analysisReview?.can_retry && ["analysis_invalid", "analysis_uncertain"].includes(state));
+  byId("approveAnalysis").reset();
+  byId("approveAnalysis").hidden = state !== "analysis_review";
+  byId("runAnalysis").hidden = state !== "analysis_approved";
+  byId("recoverAnalysis").hidden = state !== "analysis_sending";
+  byId("prepareWorkbook").hidden = state !== "analysis_validated";
+}
+
+async function showWorkbook(reviewer) {
+  const state = selectedCase.state;
+  workbook = reviewer ? await api(casePath() + "/workbook") : null;
+  byId("workbookPanel").hidden = false;
+  byId("workbookDigest").textContent = workbook ? "SHA-256 " + workbook.digest : "The reviewer released the workbook.";
+  const sheets = byId("workbookSheets");
+  sheets.replaceChildren();
+  for (const sheet of workbook?.sheets || []) {
+    const details = document.createElement("details");
+    const title = document.createElement("summary");
+    title.textContent = sheet.name + (sheet.truncated ? " · first 20 rows" : "");
+    const preview = document.createElement("pre");
+    preview.textContent = sheet.rows.map((row) => row.map((cell) => cell ?? "").join("  |  ")).join("\n");
+    details.append(title, preview);
+    sheets.append(details);
+  }
+  byId("approveWorkbook").hidden = state !== "report_review";
+  byId("releaseWorkbook").hidden = state !== "release_review";
+  byId("downloadWorkbook").hidden = state !== "released";
+}
+
+byId("login").addEventListener("submit", run(async () => {
+  token = byId("token").value.trim();
+  byId("token").value = "";
+  byId("casePanel").hidden = true;
+  byId("reviewPanel").hidden = true;
+  byId("fraudPanel").hidden = true;
+  byId("privacyPanel").hidden = true;
+  byId("analysisPanel").hidden = true;
+  byId("workbookPanel").hidden = true;
+  byId("intake").hidden = true;
+  byId("logout").hidden = true;
+  await refreshCases();
+  byId("intake").hidden = false;
+  byId("logout").hidden = false;
+}));
+byId("logout").addEventListener("click", () => location.reload());
+byId("caseList").addEventListener("change", run(async (event) => {
+  if (event.target.value) {
+    await openCase(event.target.value);
+    return;
+  }
+  byId("casePanel").hidden = true;
+  byId("reviewPanel").hidden = true;
+  byId("fraudPanel").hidden = true;
+  byId("privacyPanel").hidden = true;
+  byId("analysisPanel").hidden = true;
+  byId("workbookPanel").hidden = true;
+}));
+byId("create").addEventListener("submit", run(async (event) => {
+  const item = await api("/api/cases", "POST", Object.fromEntries(new FormData(event.target)));
+  event.target.reset();
+  await refreshCases(item.id);
+}));
+byId("upload").addEventListener("submit", run(async (event) => {
+  const form = new FormData(event.target);
+  const file = form.get("file");
+  const suffix = file.name.split(".").pop().toLowerCase();
+  const kind = {json: "json", xml: "xml", pdf: "pdf", png: "image", jpg: "image", jpeg: "image"}[suffix];
+  if (!kind) throw new Error("Choose a JSON, XML, PDF, PNG or JPEG invoice.");
+  await api(casePath() + "/documents", "POST", file, {
+    "X-Case-Version": selectedCase.version, "X-Document-Role": form.get("role"), "X-Document-Format": kind,
+  });
+  event.target.reset();
+  await refreshCases(selectedCase.id);
+}));
+byId("correction").addEventListener("submit", run(async (event) => {
+  const form = Object.fromEntries(new FormData(event.target));
+  const id = review.invoice.id;
+  await api(invoicePath(id) + "/correct", "POST", {
+    ...form, value: form.value || null, expected_version: review.case_version, revision: review.invoice.revision,
+  });
+  await openCase(selectedCase.id);
+  await openInvoice(id);
+}));
+byId("approve").addEventListener("click", run(async () => {
+  await api(invoicePath(review.invoice.id) + "/approve", "POST", {
+    expected_version: review.case_version, revision: review.invoice.revision, digest: review.digest,
+  });
+  await openCase(selectedCase.id);
+}));
+byId("finishReview").addEventListener("click", run(async () => {
+  await api(casePath() + "/verify", "POST", {expected_version: selectedCase.version});
+  await refreshCases(selectedCase.id);
+}));
+byId("startScreening").addEventListener("click", run(async () => {
+  await api(casePath() + "/fraud", "POST", {expected_version: selectedCase.version});
+  await refreshCases(selectedCase.id);
+}));
+byId("finishFraud").addEventListener("click", run(async () => {
+  await api(casePath() + "/fraud/complete", "POST", {expected_version: selectedCase.version});
+  await refreshCases(selectedCase.id);
+}));
+byId("preparePrivacy").addEventListener("click", run(async () => {
+  await api(casePath() + "/privacy", "POST", {expected_version: selectedCase.version});
+  await refreshCases(selectedCase.id);
+}));
+byId("approvePrivacy").addEventListener("click", run(async () => {
+  await api(casePath() + "/privacy/approve", "POST", {
+    expected_version: privacyReview.version, digest: privacyReview.digest,
+  });
+  await refreshCases(selectedCase.id);
+}));
+byId("prepareAnalysis").addEventListener("submit", run(async (event) => {
+  await api(casePath() + "/analysis", "POST", {
+    expected_version: selectedCase.version, mode: new FormData(event.target).get("mode"),
+  });
+  await refreshCases(selectedCase.id);
+}));
+byId("approveAnalysis").addEventListener("submit", run(async (event) => {
+  await api(casePath() + "/analysis/approve", "POST", {
+    expected_version: analysisReview.version, digest: analysisReview.digest,
+    restore_references: new FormData(event.target).get("restore") === "yes",
+  });
+  await refreshCases(selectedCase.id);
+}));
+byId("runAnalysis").addEventListener("click", run(async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  byId("status").textContent = "Waiting for model response…";
+  try {
+    await api(casePath() + "/analysis/run", "POST", {expected_version: analysisReview.version});
+    await refreshCases(selectedCase.id);
+    byId("status").textContent = "";
+  } finally {
+    button.disabled = false;
+  }
+}));
+byId("recoverAnalysis").addEventListener("click", run(async () => {
+  await api(casePath() + "/analysis/recover", "POST", {expected_version: analysisReview.version});
+  await refreshCases(selectedCase.id);
+}));
+byId("prepareWorkbook").addEventListener("click", run(async () => {
+  await api(casePath() + "/workbook", "POST", {expected_version: selectedCase.version});
+  await refreshCases(selectedCase.id);
+}));
+for (const [id, action] of [["approveWorkbook", "approve"], ["releaseWorkbook", "release"]]) {
+  byId(id).addEventListener("click", run(async () => {
+    await api(casePath() + "/workbook/" + action, "POST", {expected_version: workbook.version, digest: workbook.digest});
+    await refreshCases(selectedCase.id);
+  }));
+}
+byId("downloadWorkbook").addEventListener("click", run(async () => {
+  const result = await fetch(casePath() + "/workbook/download", {headers: {Authorization: "Bearer " + token}});
+  if (!result.ok) throw new Error((await result.json()).error);
+  const url = URL.createObjectURL(await result.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "comptaflow.xlsx";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}));
+byId("showAudit").addEventListener("click", run(async () => {
+  const events = await api(casePath() + "/audit");
+  byId("audit").textContent = JSON.stringify(events, null, 2);
+  byId("audit").hidden = false;
+}));

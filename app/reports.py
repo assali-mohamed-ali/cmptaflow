@@ -1,0 +1,121 @@
+"""Build the provisional seven-sheet workbook from validated accounting results."""
+
+from collections import defaultdict
+from decimal import Decimal
+from io import BytesIO
+import re
+
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
+
+from app.accounting import CHART
+
+
+SHEETS = ("Overview", "Verified invoices", "Journal", "Ledger", "Trial balance", "Statements", "Findings and audit")
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _append(sheet, values):
+    row = sheet.max_row + 1
+    for index, value in enumerate(values, 1):
+        cell = sheet.cell(row, index)
+        if isinstance(value, str):
+            cell.value = CONTROL_CHARACTERS.sub("", value)
+            cell.data_type = "s"
+        else:
+            cell.value = value
+        if isinstance(value, Decimal):
+            cell.number_format = "0.000"
+
+
+def _headings(sheet, names):
+    for index, name in enumerate(names, 1):
+        cell = sheet.cell(1, index, name)
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="235749")
+        sheet.column_dimensions[cell.column_letter].width = max(20, min(44, len(name) + 6))
+    sheet.freeze_panes = "A2"
+
+
+def build_workbook(*, period, analysis, expected, references, findings, decisions, audit):
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    overview, invoices, journal, ledger, trial, statements, history = (
+        workbook.create_sheet(name) for name in SHEETS
+    )
+    _headings(overview, ("Metric", "Value"))
+    _append(overview, ("Reporting period", period))
+    _append(overview, ("Status", "Provisional: opening balances and supporting ledgers missing"))
+    for summary in analysis.summaries:
+        _append(overview, (summary.metric_code, Decimal(summary.value)))
+
+    _headings(invoices, ("Invoice", "Direction", "Disposition", "Net TND", "VAT TND", "Gross TND", "Evidence"))
+    for item in expected:
+        amounts = (item.totals.net, item.totals.vat, item.totals.gross) if item.exclusion_reason is None else (None, None, None)
+        _append(invoices, (
+            references[item.token], item.direction, item.exclusion_reason or "included", *amounts, ", ".join(item.evidence_ids),
+        ))
+
+    _headings(journal, ("Invoice", "Account", "Debit TND", "Credit TND", "Evidence"))
+    _headings(ledger, ("Account", "Invoice", "Debit TND", "Credit TND", "Movement balance TND"))
+    _headings(trial, ("Account", "Name", "Debit TND", "Credit TND", "Net movement TND"))
+    account_totals = defaultdict(lambda: [Decimal(0), Decimal(0)])
+    for entry in analysis.entries:
+        _append(journal, (
+            references[entry.invoice_token], entry.account_code, Decimal(entry.debit),
+            Decimal(entry.credit), ", ".join(entry.evidence_ids),
+        ))
+    for entry in sorted(analysis.entries, key=lambda item: item.account_code):
+        debit, credit = Decimal(entry.debit), Decimal(entry.credit)
+        balance = account_totals[entry.account_code]
+        balance[0] += debit
+        balance[1] += credit
+        _append(ledger, (entry.account_code, references[entry.invoice_token], debit, credit, balance[0] - balance[1]))
+    for code, (debits, credits) in sorted(account_totals.items()):
+        _append(trial, (code, CHART[code], debits, credits, debits - credits))
+    debit_total = sum((row[0] for row in account_totals.values()), Decimal(0))
+    credit_total = sum((row[1] for row in account_totals.values()), Decimal(0))
+    if debit_total != credit_total:
+        raise ValueError("The workbook journal is not balanced")
+    _append(trial, ("Total", None, debit_total, credit_total, debit_total - credit_total))
+
+    _headings(statements, ("Statement", "Measure", "Value"))
+    _append(statements, ("Balance sheet", "Completeness", "Opening balances and supporting ledgers required"))
+    sales = sum((item.totals.net for item in expected if item.direction == "sale" and item.exclusion_reason is None), Decimal(0))
+    purchases = sum((item.totals.net for item in expected if item.direction == "purchase" and item.exclusion_reason is None), Decimal(0))
+    _append(statements, ("Income statement", "Invoice-only revenue TND", sales))
+    _append(statements, ("Income statement", "Invoice-only purchases TND", purchases))
+    _append(statements, ("Income statement", "Invoice-only profit TND", sales - purchases))
+    _append(statements, ("VAT", "Input VAT TND", account_totals["4456"][0]))
+    _append(statements, ("VAT", "Output VAT TND", account_totals["4457"][1]))
+
+    _headings(history, ("Type", "Event or rule", "Status", "Reference or digest", "Time", "Evidence"))
+    resolved = {value.finding_id: value for value in decisions}
+    for finding in findings:
+        _append(history, (
+            "Finding", finding.rule, resolved[finding.id].decision, finding.risk, None, ", ".join(finding.evidence_ids),
+        ))
+    for event in audit:
+        _append(history, ("Audit", event["event"], event["version"], event["digest"], event["at"], None))
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def preview_workbook(payload):
+    workbook = load_workbook(BytesIO(payload), read_only=True)
+    try:
+        if tuple(workbook.sheetnames) != SHEETS:
+            raise ValueError("Unexpected workbook sheets")
+        result = []
+        for sheet in workbook:
+            rows = []
+            for index, row in enumerate(sheet.rows):
+                if any(cell.data_type == "f" for cell in row):
+                    raise ValueError("Workbooks must contain only data cells")
+                if index < 20:
+                    rows.append([cell.value for cell in row])
+            result.append({"name": sheet.title, "rows": rows, "truncated": sheet.max_row > 20})
+        return result
+    finally:
+        workbook.close()

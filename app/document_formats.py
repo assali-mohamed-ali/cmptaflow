@@ -1,0 +1,328 @@
+"""Bounded demo document adapters with local source anchors."""
+
+from collections import defaultdict
+import csv
+from dataclasses import replace
+from decimal import Decimal
+from io import BytesIO, StringIO
+import json
+import os
+import re
+import subprocess
+import unicodedata
+from xml.etree.ElementTree import ParseError
+
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
+from PIL import Image, UnidentifiedImageError
+import pymupdf
+
+from app.contracts import Observation, Source
+from app.ingestion import IntakeError, MAX_JSON_BYTES, ingest_json
+
+
+MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
+MAX_PAGES = 6
+MAX_PIXELS = 10_000_000
+XML_DEMO = "{urn:comptaflow:invoice:1}Invoice"
+XML_UBL = "{urn:oasis:names:specification:ubl:schema:xsd:Invoice-2}Invoice"
+NS = {
+    "d": "urn:comptaflow:invoice:1",
+    "cbc": "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2",
+    "cac": "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2",
+}
+LINE_FIELDS = ("description", "quantity", "unit_price", "discount", "net", "vat_rate", "vat", "gross")
+AMOUNTS = ("net", "vat", "gross")
+LABELS = {
+    "/direction": ("role", "document"),
+    "/reference": ("reference", "facture"),
+    "/issued_on": ("date", "emission"),
+    "/currency": ("currency", "devise"),
+    "/supplier/name": ("supplier", "fournisseur"),
+    "/customer/name": ("customer", "client"),
+    "/lines/0/description": ("description", "article"),
+    "/lines/0/quantity": ("quantity", "quantite"),
+    "/lines/0/unit_price": ("unit price", "prix unitaire"),
+    "/lines/0/discount": ("discount", "remise"),
+    "/lines/0/net": ("line net", "ligne ht"),
+    "/lines/0/vat_rate": ("vat rate", "taux tva"),
+    "/lines/0/vat": ("line vat", "ligne tva"),
+    "/lines/0/gross": ("line gross", "ligne ttc"),
+    "/totals/net": ("total net", "total ht"),
+    "/totals/vat": ("total vat", "total tva"),
+    "/totals/gross": ("total gross", "total ttc"),
+}
+FIELD_BY_LABEL = {label: field for field, labels in LABELS.items() for label in labels}
+MONEY_FIELDS = {f"/lines/0/{field}" for field in LINE_FIELDS[1:]} | {f"/totals/{field}" for field in AMOUNTS}
+
+
+def _put(items, field, value):
+    parts = field.lstrip("/").split("/")
+    path = items
+    for part in parts[:-1]:
+        if part == "lines":
+            path = path["lines"]
+        elif isinstance(path, list):
+            index = int(part)
+            while len(path) <= index:
+                path.append({})
+            path = path[index]
+        else:
+            path = path.setdefault(part, {})
+    path[parts[-1]] = value
+
+
+def _find(node, path):
+    hits = node.findall(path, NS)
+    if len(hits) > 1:
+        raise IntakeError("A mapped XML field occurs more than once")
+    return hits[0] if hits else None
+
+
+def _extract_xml(body):
+    if len(body) > MAX_JSON_BYTES:
+        raise IntakeError("XML documents must be at most 1 MiB")
+    try:
+        root = ElementTree.fromstring(body, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    except (ParseError, DefusedXmlException, ValueError) as error:
+        raise IntakeError("Use a valid XML invoice without DTDs or entities") from error
+    items = {"type": "invoice", "lines": []}
+    anchors = {}
+
+    def mapped(node, field, path, parent=""):
+        element = _find(node, path)
+        if element is not None and element.text and element.text.strip():
+            currency = element.attrib.get("currencyID")
+            if currency is not None and currency != "TND":
+                raise IntakeError("XML amount currency must be TND")
+            _put(items, field, element.text.strip())
+            anchors[field] = {"path": parent + "/" + path}
+
+    if root.tag == XML_DEMO:
+        for field in ("direction", "reference", "issued_on", "currency"):
+            mapped(root, f"/{field}", f"d:{field}")
+        for key in ("supplier", "customer"):
+            for field in ("name", "address", "fiscal_id", "bank_account"):
+                mapped(root, f"/{key}/{field}", f"d:{key}/d:{field}")
+        for index, line in enumerate(root.findall("d:lines/d:line", NS)):
+            for field in LINE_FIELDS:
+                mapped(line, f"/lines/{index}/{field}", f"d:{field}", f"/d:lines/d:line[{index + 1}]")
+        for field in AMOUNTS:
+            mapped(root, f"/totals/{field}", f"d:totals/d:{field}")
+    elif root.tag == XML_UBL:
+        profile = _find(root, "cbc:ProfileID")
+        direction = {"comptaflow-demo-purchase": "purchase", "comptaflow-demo-sale": "sale"}
+        if profile is None or profile.text not in direction:
+            raise IntakeError("Choose a supported ComptaFlow UBL demo profile")
+        _put(items, "/direction", direction[profile.text])
+        anchors["/direction"] = {"path": "/cbc:ProfileID"}
+        for field, path in {
+            "/reference": "cbc:ID", "/issued_on": "cbc:IssueDate", "/currency": "cbc:DocumentCurrencyCode",
+            "/supplier/name": "cac:AccountingSupplierParty/cac:Party/cac:PartyName/cbc:Name",
+            "/customer/name": "cac:AccountingCustomerParty/cac:Party/cac:PartyName/cbc:Name",
+            "/totals/net": "cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount",
+            "/totals/vat": "cac:TaxTotal/cbc:TaxAmount",
+            "/totals/gross": "cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount",
+        }.items():
+            mapped(root, field, path)
+        lines = root.findall("cac:InvoiceLine", NS)
+        for index, line in enumerate(lines):
+            for field, path in {
+                "description": "cac:Item/cbc:Name", "quantity": "cbc:InvoicedQuantity",
+                "unit_price": "cac:Price/cbc:PriceAmount", "net": "cbc:LineExtensionAmount",
+                "vat_rate": "cac:Item/cac:ClassifiedTaxCategory/cbc:Percent", "vat": "cac:TaxTotal/cbc:TaxAmount",
+            }.items():
+                mapped(line, f"/lines/{index}/{field}", path, f"/cac:InvoiceLine[{index + 1}]")
+        if len(lines) == 1:
+            mapped(root, "/lines/0/gross", "cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount")
+    else:
+        raise IntakeError("Unsupported XML invoice profile")
+    rates = root.findall("d:totals/d:tax", NS) if root.tag == XML_DEMO else root.findall("cac:TaxTotal/cac:TaxSubtotal", NS)
+    for index, row in enumerate(rates):
+        group_path = "/d:totals/d:tax" if root.tag == XML_DEMO else "/cac:TaxTotal/cac:TaxSubtotal"
+        prefix = f"{group_path}[{index + 1}]"
+        fields = ("d:rate", "d:value") if root.tag == XML_DEMO else ("cac:TaxCategory/cbc:Percent", "cbc:TaxAmount")
+        tax = items.setdefault("totals", {}).setdefault("vat_by_rate", [])
+        tax.append({})
+        for key, path in zip(("rate", "value"), fields):
+            element = _find(row, path)
+            if element is None or not element.text or element.attrib.get("currencyID", "TND") != "TND":
+                raise IntakeError("Invalid XML VAT breakdown")
+            tax[-1][key] = element.text.strip()
+            anchors[f"/totals/vat_by_rate/{index}/{key}"] = {"path": f"{prefix}/{path}"}
+    if items.get("currency") != "TND":
+        raise IntakeError("The XML document must explicitly declare TND")
+    return {"method": "xml", "data": items, "anchors": anchors, "source": {"method": "xml", "mapped_fields": anchors, "values": items}}
+
+
+def _box(coordinates, width, height):
+    return [f"{max(0, min(1, value / scale)):.6f}" for value, scale in zip(coordinates, (width, height, width, height))]
+
+
+def _rows(words, width, height, page, method):
+    rows = []
+    for group in words.values():
+        text = " ".join(item[4] for item in group)
+        coordinates = (
+            min(item[0] for item in group), min(item[1] for item in group),
+            max(item[2] for item in group), max(item[3] for item in group),
+        )
+        confidence = min(item[5] for item in group)
+        rows.append({
+            "text": text[:1024], "page": page, "method": method, "box": _box(coordinates, width, height),
+            "confidence": confidence if method == "ocr" else None,
+        })
+    return rows
+
+
+def _ocr(png, width, height, page):
+    executable = os.environ.get("TESSERACT_CMD") or "tesseract"
+    try:
+        result = subprocess.run(
+            [executable, "stdin", "stdout", "-l", "fra+ara", "--psm", "6", "tsv"],
+            input=png, capture_output=True, timeout=18, check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise IntakeError("Tesseract could not read the document with the configured language packs") from error
+    words = defaultdict(list)
+    try:
+        for row in csv.DictReader(StringIO(result.stdout.decode("utf-8")), delimiter="\t"):
+            if row["level"] != "5" or not row["text"].strip():
+                continue
+            left, top, w, h = (int(row[key]) for key in ("left", "top", "width", "height"))
+            score = max(0, min(100, float(row["conf"])))
+            group = tuple(row[key] for key in ("block_num", "par_num", "line_num"))
+            words[group].append((left, top, left + w, top + h, row["text"].strip(), f"{score / 100:.3f}"))
+    except (KeyError, TypeError, ValueError, UnicodeError) as error:
+        raise IntakeError("The OCR engine produced unreadable source metadata") from error
+    return _rows(words, width, height, page, "ocr")
+
+
+def _image_page(body):
+    try:
+        with Image.open(BytesIO(body)) as image:
+            if image.format not in ("PNG", "JPEG") or image.width * image.height > MAX_PIXELS:
+                raise IntakeError("Upload a JPEG or PNG image of at most 10 megapixels")
+            sanitized = image.convert("RGB")
+            output = BytesIO()
+            sanitized.save(output, format="PNG")
+            return output.getvalue(), image.width, image.height
+    except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as error:
+        raise IntakeError("The image could not be decoded") from error
+
+
+def _open_pdf(body):
+    try:
+        return pymupdf.open(stream=body, filetype="pdf")
+    except (ValueError, RuntimeError) as error:
+        raise IntakeError("The PDF could not be decoded") from error
+
+
+def _pdf_rows(body):
+    rows = []
+    with _open_pdf(body) as pdf:
+        if not pdf.is_pdf or pdf.needs_pass or not 1 <= len(pdf) <= MAX_PAGES:
+            raise IntakeError("Use an unencrypted PDF of at most six pages")
+        for index, page in enumerate(pdf, 1):
+            width, height = page.rect.width, page.rect.height
+            if not 1 <= width <= 1600 or not 1 <= height <= 1600:
+                raise IntakeError("PDF page dimensions are outside the demo limits")
+            words = defaultdict(list)
+            for word in page.get_text("words")[:6000]:
+                bounds = pymupdf.Rect(word[:4]) * page.rotation_matrix
+                words[tuple(word[5:7])].append((*bounds, word[4], "1.000"))
+            extracted = _rows(words, width, height, index, "pdf")
+            if any(FIELD_BY_LABEL.get(_label(row["text"].partition(":")[0])) for row in extracted):
+                rows.extend(extracted)
+            else:
+                pixels = page.get_pixmap(dpi=144, alpha=False)
+                if pixels.width * pixels.height > MAX_PIXELS:
+                    raise IntakeError("The scanned PDF page is too large")
+                rows.extend(_ocr(pixels.tobytes("png"), pixels.width, pixels.height, index))
+    return rows
+
+
+def _label(value):
+    return "".join(letter for letter in unicodedata.normalize("NFKD", value.lower()) if not unicodedata.combining(letter)).strip()
+
+
+def _extract_rows(rows):
+    items = {"type": "invoice", "lines": []}
+    anchors = {}
+    for row in rows:
+        label, colon, value = row["text"].partition(":")
+        field = FIELD_BY_LABEL.get(_label(label)) if colon else None
+        if field is None or not value.strip():
+            continue
+        if field in anchors:
+            raise IntakeError("The source contains a repeated invoice field")
+        value = value.strip()
+        if field == "/direction":
+            value = {"achat": "purchase", "vente": "sale"}.get(_label(value), value.lower())
+        if field in MONEY_FIELDS:
+            value = value.replace(",", ".")
+            if re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", value) is None:
+                value = None
+        _put(items, field, value)
+        anchors[field] = {key: row[key] for key in ("page", "box", "confidence", "method")}
+    if items.get("currency") != "TND" or items.get("direction") not in ("purchase", "sale") or not items["lines"]:
+        raise IntakeError("The source must visibly identify a TND invoice, its role and invoice lines")
+    totals = items.get("totals", {})
+    rate = items["lines"][0].get("vat_rate")
+    if rate is not None and totals.get("vat") is not None:
+        totals["vat_by_rate"] = [{"rate": rate, "value": totals["vat"]}]
+        anchors["/totals/vat_by_rate/0/rate"] = anchors["/lines/0/vat_rate"]
+        anchors["/totals/vat_by_rate/0/value"] = anchors["/totals/vat"]
+    return {"method": "document", "data": items, "anchors": anchors, "source": {"rows": rows[:600]}}
+
+
+def extract(body, kind):
+    if not isinstance(body, bytes) or not 0 < len(body) <= MAX_DOCUMENT_BYTES:
+        raise IntakeError("Upload a document of at most 5 MiB")
+    if kind == "xml":
+        return _extract_xml(body) | {"kind": kind}
+    if kind == "pdf":
+        return _extract_rows(_pdf_rows(body)) | {"kind": kind}
+    if kind == "image":
+        png, width, height = _image_page(body)
+        return _extract_rows(_ocr(png, width, height, 1)) | {"kind": kind}
+    raise IntakeError("Choose a supported file type")
+
+
+def decode(extraction, *, case_id, client_id, document_id, expected_role=None):
+    body = json.dumps(extraction["data"]).encode()
+    invoice = ingest_json(body, case_id=case_id, client_id=client_id, document_id=document_id, expected_role=expected_role)
+    evidence = []
+    for link in invoice.evidence:
+        anchor = extraction["anchors"].get(link.field)
+        if anchor is None and extraction["method"] == "xml":
+            source = Source(case_id, document_id, "xml", path=link.field)
+            evidence.append(replace(link, source=source))
+        elif anchor is None:
+            evidence.append(replace(link, source=Source(case_id, document_id, "document", path=link.field)))
+        elif "path" in anchor:
+            evidence.append(replace(link, source=Source(case_id, document_id, "xml", path=anchor["path"])))
+        else:
+            source = Source(case_id, document_id, anchor["method"], page=anchor["page"], box=tuple(map(Decimal, anchor["box"])))
+            confidence = None if anchor["confidence"] is None else Decimal(anchor["confidence"])
+            status = Observation.UNCERTAIN if link.status == Observation.OBSERVED and confidence is not None and confidence < Decimal(".75") else link.status
+            evidence.append(replace(link, source=source, confidence=confidence, status=status))
+    return replace(invoice, evidence=tuple(evidence))
+
+
+def preview_page(body, kind, number):
+    if kind == "pdf":
+        with _open_pdf(body) as pdf:
+            if not 1 <= number <= len(pdf):
+                raise IntakeError("This source page is unavailable")
+            page = pdf[number - 1]
+            scale = min(1.5, 1200 / max(page.rect.width, page.rect.height))
+            return page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False).tobytes("png")
+    if kind == "image" and number == 1:
+        png, _, _ = _image_page(body)
+        with Image.open(BytesIO(png)) as source:
+            source.thumbnail((1200, 1200))
+            buffer = BytesIO()
+            source.save(buffer, format="PNG")
+            return buffer.getvalue()
+    raise IntakeError("This source page is unavailable")

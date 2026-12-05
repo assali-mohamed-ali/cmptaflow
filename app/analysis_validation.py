@@ -23,6 +23,7 @@ class ExpectedInvoice:
     totals: Totals
     evidence_ids: tuple[str, ...]
     exclusion_reason: str | None = None
+    source_id: str | None = None
 
 
 def _unique_fields(pairs):
