@@ -15,15 +15,16 @@ Update this file in each pull request that changes the status of a backlog item 
 | [#8](https://github.com/assali-mohamed-ali/cmptaflow/issues/8) Model dispatch | Implement local and cloud adapters, mode-specific approval, one-shot dispatch, and recovery after uncertain delivery. |
 | [#9](https://github.com/assali-mohamed-ali/cmptaflow/issues/9) Analysis validation | Integrate the validator with persisted responses and enforce the controlled retry with fresh cloud approval. |
 | [#10](https://github.com/assali-mohamed-ali/cmptaflow/issues/10) Excel release | Implement scoped restoration, the seven-sheet workbook, preview, digest-bound final approval, and download. |
-| [#11](https://github.com/assali-mohamed-ali/cmptaflow/issues/11) Document formats | Add bounded PDF, OCR, image, and XML ingestion with source previews. |
+| [#11](https://github.com/assali-mohamed-ali/cmptaflow/issues/11) Document formats | Add bounded PDF, OCR, and image ingestion with source previews. Connect the tested UBL/CII XML parser to persisted intake. |
 | [#12](https://github.com/assali-mohamed-ali/cmptaflow/issues/12) Fraud history | Connect the tested history rules to persisted verified records and the review UI. |
 | [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Run A1–A14 through the normal entry points. Cover restart recovery, races, audit failures, unauthorized mutations, workbook safety, and both live model modes. |
 | [#14](https://github.com/assali-mohamed-ali/cmptaflow/issues/14) Submission | Rehearse on the demo laptop, measure impact, verify jury access, inspect the deck and packaging, and confirm submission. |
-| [#15](https://github.com/assali-mohamed-ali/cmptaflow/issues/15) Second XML profile | Add an additional profile once a representative synthetic fixture is available. |
 | [#16](https://github.com/assali-mohamed-ali/cmptaflow/issues/16) OCR layout | Add an additional synthetic layout and verify its evidence anchors and correction path. |
 
 ## Verified components
 
 The shared contracts and TND accounting oracle are implemented in [PR #17](https://github.com/assali-mohamed-ali/cmptaflow/pull/17). The merged component changes cover JSON intake, revision verification, privacy projection, fraud screening and history, and analysis validation.
 
-The combined code passed 25 local tests using `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests`. Live models, OCR, browser flows, and end-to-end acceptance still require verification.
+T15 adds bounded UBL/TEIF and UN/CEFACT CII XML normalization with profile-specific evidence pointers and malformed-profile coverage. PDF, OCR, and image ingestion remain in #11.
+
+The combined code passed 33 local tests using `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests` with the pinned privacy and ingestion dependencies. Live models, OCR, browser flows, and end-to-end acceptance still require verification.
