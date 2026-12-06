@@ -193,6 +193,13 @@ async function main() {
     await gate("privacy_approval");
     await shot("11-privacy");
     await compactPhase("#privacyPanel","22-simple-privacy");
+    await compact.locator("#privacyProvider").selectOption("cloud");
+    assert.equal(await compact.locator("#privacyProtect").isChecked(),true);
+    assert.equal(await compact.locator("#privacyProtect").isDisabled(),true);
+    await compact.locator("#privacyProvider").selectOption("local");
+    assert.equal(await compact.locator("#privacyProtect").isDisabled(),false);
+    await compact.locator("#privacyProtect").uncheck();
+    assert.equal(await compact.locator("#privacyComparison").isVisible(),false);
     assert.equal(await compact.locator("#fraudPanel").isVisible(), false);
     await page.locator("#approvePrivacy").click();
     await gate("model_and_restoration_approval");

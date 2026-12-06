@@ -130,7 +130,7 @@ async function refreshLive() {
     if (liveCase !== id) return;
     const visible = events.filter(e => e.event.startsWith("agent.") || [
       "case.created", "document.uploaded", "invoice.approved", "invoice.corrected", "intake.registered", "intake.started", "intake.failed", "intake.excluded",
-      "history.imported","history.screened","fraud.screened", "fraud.disposition", "privacy.tokenized", "privacy.approved",
+      "history.imported","history.screened","fraud.screened", "fraud.disposition", "analysis.local_identities", "privacy.tokenized", "privacy.approved",
       "analysis.approved", "workbook.approved", "workbook.released", "workbook.downloaded"
     ].includes(e.event));
     if (!events.length) return;
@@ -1060,7 +1060,40 @@ for (const id of ["documentSearch", "documentStatus"]) {
 byId("assistantDocs").addEventListener("click", run(() => navigate("documents")));
 byId("assistantAnalysis").addEventListener("click", run(() => navigate("analysis")));
 
+let privacyChoiceCase = null;
+function updatePrivacyChoice() {
+  const cloud = byId("privacyProvider").value === "cloud";
+  const protect = byId("privacyProtect");
+  if (cloud) protect.checked = true;
+  protect.disabled = cloud;
+  byId("privacyPolicyHint").textContent = cloud
+    ? "Protection obligatoire. La requête exacte devra être approuvée avant tout envoi externe."
+    : protect.checked ? "Protection supplémentaire active. Analyse sur le modèle local uniquement."
+    : "Les références et noms seront accessibles au modèle local. Aucun envoi externe prévu ; les RIB et pièces originales restent exclus.";
+  byId("privacyComparison").hidden = !protect.checked;
+  byId("privacyProjectionHint").textContent = protect.checked
+    ? "Vérifiez la projection minimale et les montants qui servent au contrôle comptable."
+    : "La projection technique reste utilisée pour relier les preuves et vérifier les écritures. La requête locale inclura aussi les références et noms.";
+  byId("approvePrivacy").textContent = cloud ? "Préparer la requête cloud protégée" : protect.checked ? "Préparer l’analyse locale protégée" : "Préparer l’analyse locale sans pseudonymisation";
+}
+byId("privacyProvider").addEventListener("change", updatePrivacyChoice);
+byId("privacyProtect").addEventListener("change", updatePrivacyChoice);
+function updateRetryPrivacy() {
+  const form = byId("prepareAnalysis");
+  const cloud = form.elements.mode.value === "cloud";
+  if (cloud) form.elements.pseudonymize.checked = true;
+  form.elements.pseudonymize.disabled = cloud;
+  byId("retryPrivacyHint").textContent = cloud ? "Protection obligatoire avant envoi externe." : "Protection facultative, traitement local uniquement.";
+}
+byId("prepareAnalysis").elements.mode.addEventListener("change", updateRetryPrivacy);
+
 function renderPrivacy(item, review) {
+  if (privacyChoiceCase !== item.id) {
+    privacyChoiceCase = item.id;
+    byId("privacyProvider").value = byId("agentForm").elements.provider.value || "local";
+    byId("privacyProtect").checked = true;
+  }
+  updatePrivacyChoice();
   const data = JSON.parse(review.body);
   const excluded = data.invoices.filter((invoice) => invoice.category_code === "excluded").length;
   byId("privateSummary").replaceChildren(table(
@@ -1614,12 +1647,13 @@ function showAnalysis() {
   const state = reportStates.has(selectedCase.state) ? "analysis_validated" : selectedCase.state;
   byId("analysisPanel").hidden = false;
   byId("analysisEnvelope").hidden = !analysisReview;
-  byId("analysisEnvelope").open = state === "analysis_review" && (!simpleMode || analysisReview?.mode === "cloud");
+  byId("analysisEnvelope").open = state === "analysis_review" && (!simpleMode || analysisReview?.mode === "cloud" || analysisReview?.pseudonymized === false);
   byId("analysisStatus").textContent = analysisReview
     ? simpleMode ? stageLabel(state) : `${stageLabel(state)} · tentative ${analysisReview.attempt} · ${analysisReview.model} · ${analysisReview.destination}`
     : "Choisir où effectuer l’analyse.";
   entries("analysisSummary", analysisReview ? [
-    ["Mode", analysisReview.mode === "cloud" ? "Externe · Groq" : "Local · aucune transmission externe"],
+    ["Mode", analysisReview.mode === "cloud" ? "Externe · Groq" : "Local · Ollama"],
+    ["Protection", analysisReview.pseudonymized === false ? "Contexte nominatif limité au modèle local" : "Pseudonymisation et minimisation"],
     ["Modèle", analysisReview.model], ["Destination", analysisReview.destination],
     ["Réponse", analysisReview.response_digest ? "Reçue et enregistrée" : "Aucune réponse enregistrée"],
     ["Validation comptable", state === "analysis_validated" ? "Réussie" : state === "analysis_invalid" ? "Échec du contrôle indépendant" : "En attente"],
@@ -1629,6 +1663,7 @@ function showAnalysis() {
     byId("analysisBody").textContent = JSON.stringify(JSON.parse(analysisReview.body), null, 2);
     byId("analysisDigest").textContent = "SHA-256 " + analysisReview.digest;
   }
+  updateRetryPrivacy();
   byId("prepareAnalysis").hidden = state !== "privacy_approved" &&
     !(analysisReview?.can_retry && ["analysis_invalid", "analysis_uncertain"].includes(state));
   byId("approveAnalysis").reset();
@@ -2114,16 +2149,37 @@ byId("preparePrivacy").addEventListener("click", run(async () => {
   await refreshCases(selectedCase.id);
 }));
 byId("approvePrivacy").addEventListener("click", run(async () => {
-  await api(casePath() + "/privacy/approve", "POST", {
-    expected_version: privacyReview.version, digest: privacyReview.digest,
-  });
-  await refreshCases(selectedCase.id);
-  await coordinate({automatic: true});
+  const item = selectedCase;
+  if (!item || !privacyReview || item.state !== "privacy_review") return;
+  const mode = byId("privacyProvider").value;
+  const pseudonymize = mode === "cloud" || byId("privacyProtect").checked;
+  const button = byId("approvePrivacy");
+  button.disabled = true;
+  try {
+    const base = "/api/cases/" + item.id;
+    const approved = await api(base + "/privacy/approve", "POST", {
+      expected_version: privacyReview.version, digest: privacyReview.digest,
+    });
+    if (selectedCase?.id !== item.id) return;
+    byId("agentForm").elements.provider.value = mode;
+    byId("prepareAnalysis").elements.mode.value = mode;
+    byId("prepareAnalysis").elements.pseudonymize.checked = pseudonymize;
+    updateMode(mode);
+    await api(base + "/analysis", "POST", {
+      expected_version: approved.version, mode, pseudonymize,
+    });
+  } finally {
+    button.disabled = false;
+    if (selectedCase?.id === item.id) await refreshCases(item.id);
+  }
 }));
 byId("prepareAnalysis").addEventListener("submit", run(async (event) => {
   await api(casePath() + "/analysis", "POST", {
-    expected_version: selectedCase.version, mode: new FormData(event.target).get("mode"),
+    expected_version: selectedCase.version, mode: event.target.elements.mode.value,
+    pseudonymize: event.target.elements.mode.value === "cloud" || event.target.elements.pseudonymize.checked,
   });
+  byId("agentForm").elements.provider.value = event.target.elements.mode.value;
+  updateMode(event.target.elements.mode.value);
   await refreshCases(selectedCase.id);
 }));
 byId("approveAnalysis").addEventListener("submit", run(async (event) => {

@@ -305,19 +305,24 @@
       <button id="preparePrivacy" type="button" hidden>Préparer les données protégées</button></div>
     </section>
     <section id="privacyPanel" data-view="privacy" tabindex="-1" hidden>
-      <h2>Confirmer les données protégées</h2><p class="simple-only muted">Les pièces originales et les coordonnées bancaires ne sont pas transmises au modèle.</p>
+      <h2>Choisir le mode d’analyse</h2><p class="muted">Les pièces originales, matricules fiscaux et coordonnées bancaires restent dans le dossier local.</p>
+      <div class="privacy-layout"><label>Environnement d’analyse
+        <select id="privacyProvider"><option value="local">IA locale — Ollama</option><option value="cloud">IA externe — Groq</option></select>
+      </label><label class="inline"><input id="privacyProtect" type="checkbox" checked> Pseudonymiser les données</label></div>
+      <p id="privacyPolicyHint" class="help" role="status"></p>
       <p id="privacyStatus"></p>
       <div id="privacyComparison" class="privacy-comparison"></div>
       <div class="privacy-layout"><div><h3>Données préparées</h3><dl id="protectedSummary"></dl></div><details><summary>Factures du dossier</summary><div id="privateSummary"></div></details></div>
-      <p>Vérifiez les montants et références pseudonymisées qui serviront à l’analyse.</p>
+      <p id="privacyProjectionHint">Vérifiez la projection minimale et les montants qui servent au contrôle comptable.</p>
       <details><summary>Voir toutes les données préparées</summary><pre id="privacyBody" tabindex="0"></pre></details>
-      <button id="approvePrivacy" type="button">Approuver ces données protégées</button>
+      <button id="approvePrivacy" type="button">Préparer l’analyse protégée</button>
     </section>
     <section id="analysisPanel" data-view="analysis" tabindex="-1" hidden>
       <h2>Autoriser l’analyse</h2><p class="simple-only muted">Vérifiez la destination et les données qui serviront à préparer le classeur.</p>
       <p id="analysisStatus"></p><dl id="analysisSummary"></dl>
       <form id="prepareAnalysis">
         <label>Mode <select name="mode"><option value="local">Ollama local</option><option value="cloud">Groq distant</option></select></label>
+        <label class="inline"><input name="pseudonymize" type="checkbox" checked> Pseudonymiser les données</label><p id="retryPrivacyHint" class="help"></p>
         <button>Préparer la requête</button>
       </form>
       <details id="analysisEnvelope" hidden><summary>Voir la requête exacte et son empreinte</summary>
