@@ -129,7 +129,7 @@ async function refreshLive() {
     const events = await api("/api/cases/" + id + "/activity?after=" + liveCursor);
     if (liveCase !== id) return;
     const visible = events.filter(e => e.event.startsWith("agent.") || [
-      "case.created", "document.uploaded", "invoice.approved", "invoice.corrected", "intake.registered", "intake.started", "intake.failed", "intake.excluded",
+      "case.created", "document.uploaded", "invoice.approved", "invoice.corrected", "intake.registered", "intake.started", "intake.failed", "intake.excluded", "intake.manual_entered",
       "history.imported","history.screened","fraud.screened", "fraud.disposition", "analysis.local_identities", "privacy.tokenized", "privacy.approved",
       "analysis.approved", "workbook.approved", "workbook.released", "workbook.downloaded"
     ].includes(e.event));
@@ -913,6 +913,119 @@ async function refreshCases(id) {
 let intakeBusy = false;
 const unresolvedIntake = item => (item?.intake_files || []).filter(file => ["pending","failed"].includes(file.status));
 
+async function openManualIntake(item, file, article) {
+  if (intakeBusy || selectedCase?.id !== item.id || article.querySelector(".manual-intake")) return;
+  const path="/api/cases/"+item.id+"/intake/"+file.id;
+  const info=await api(path+"/manual");
+  if(selectedCase?.id!==item.id || selectedCase.version!==info.version || !article.isConnected) return;
+  const editor=element("section",null,"manual-intake");
+  const header=element("div",null,"manual-heading");
+  header.append(element("h3","Saisie manuelle de la facture"));
+  let url=null, page=1, loading=false, closed=false;
+  const dispose=()=>{closed=true;if(url)URL.revokeObjectURL(url);editor.remove();};
+  header.append(control("Annuler",dispose));
+  editor.append(header);
+  const grid=element("div",null,"manual-grid");
+  const viewer=element("div",null,"manual-preview");
+  const image=document.createElement("img");image.alt="Pièce originale : "+file.filename;
+  image.hidden=true;
+  const message=element("p","Chargement de la pièce originale…","muted");
+  const toolbar=element("div",null,"manual-toolbar");
+  const counter=element("span","Page 1 / "+info.pages);
+  const previous=control("Précédente",()=>load(page-1));
+  const next=control("Suivante",()=>load(page+1));
+  const zoom=control("Agrandir",()=>{image.classList.toggle("manual-zoom");});
+  toolbar.append(previous,counter,next,zoom);
+  if(info.pages===1){previous.hidden=true;next.hidden=true;counter.hidden=true;}
+  viewer.append(toolbar,message,image);
+  const form=document.createElement("form");form.className="manual-form";
+  const field=(parent,name,label,{type="text",required=false,decimal=false}={})=>{
+    const wrapper=element("label",label);
+    const input=document.createElement("input");input.name=name;input.type=type;input.required=required;
+    if(decimal){input.inputMode="decimal";input.placeholder="0,000";input.pattern="-?[0-9]+([.,][0-9]{1,6})?";}
+    else if(type==="text")input.maxLength=512;
+    wrapper.append(input);parent.append(wrapper);return input;
+  };
+  const identity=element("div",null,"manual-fields");
+  field(identity,"reference","Référence",{required:true});
+  field(identity,"issued_on","Date d’émission",{type:"date",required:true});
+  const typeLabel=element("label","Type de document");
+  const kind=document.createElement("select");kind.name="document_type";
+  kind.add(new Option("Facture","invoice"));kind.add(new Option("Avoir","credit_note"));typeLabel.append(kind);identity.append(typeLabel);
+  const origin=field(identity,"origin_reference","Facture d’origine (si connue)");
+  origin.parentElement.hidden=true;
+  kind.addEventListener("change",()=>{origin.parentElement.hidden=kind.value!=="credit_note";});
+  form.append(element("p",(file.role==="purchase"?"Achat":"Vente")+" · TND","muted"),identity);
+  const parties=element("div",null,"manual-fields");
+  for(const [key,title] of [["supplier","Fournisseur"],["customer","Client"]]){
+    field(parties,key+"_name",title,{required:true});
+    field(parties,key+"_fiscal",title+" · matricule fiscal");
+    field(parties,key+"_bank",title+" · RIB");
+  }
+  form.append(element("h4","Parties"),parties);
+  const lines=element("div",null,"manual-lines");
+  function addLine(){
+    if(lines.children.length>=200)return;
+    const row=element("fieldset",null,"manual-line");
+    const legend=element("legend","Ligne de facture");
+    row.append(legend);
+    const fields=element("div",null,"manual-fields");
+    field(fields,"description","Désignation");
+    for(const [key,label,required] of [["quantity","Quantité",true],["unit_price","PU HT",true],["discount","Remise",false],["vat_rate","TVA (%)",true],["net","HT déclaré",false],["vat","TVA déclarée",false],["gross","TTC déclaré",false]])field(fields,key,label,{required,decimal:true});
+    row.append(fields);
+    row.append(control("Supprimer la ligne",()=>{if(lines.children.length>1)row.remove();}));
+    lines.append(row);
+  }
+  addLine();
+  form.append(element("h4","Lignes de facture"),lines,control("Ajouter une ligne",addLine));
+  const totals=element("div",null,"manual-fields");
+  for(const [key,label] of [["net","Total HT"],["vat","Total TVA"],["gross","Total TTC"]])field(totals,"total_"+key,label,{required:true,decimal:true});
+  const note=element("p","Recopiez les montants de la pièce tels qu’ils sont imprimés. Les valeurs non lisibles ne doivent pas être inventées.","help");
+  const submit=element("button","Enregistrer la facture saisie");submit.type="submit";submit.disabled=true;
+  form.append(element("h4","Totaux déclarés"),totals,note,submit);
+  grid.append(viewer,form);editor.append(grid);article.append(editor);
+  async function load(number){
+    if(closed||loading||number<1||number>info.pages)return;
+    loading=true;submit.disabled=true;previous.disabled=true;next.disabled=true;image.hidden=true;
+    message.hidden=false;message.textContent="Chargement de la pièce…";
+    try{
+      const response=await fetch(path+"/preview/"+number,{headers:{Authorization:"Bearer "+token}});
+      if(!response.ok)throw new Error("Impossible d’afficher cette page.");
+      const blob=await response.blob();
+      if(closed||!editor.isConnected)return;
+      if(url)URL.revokeObjectURL(url);
+      url=URL.createObjectURL(blob);image.src=url;await image.decode();
+      if(closed||!editor.isConnected)return;
+      page=number;counter.textContent="Page "+page+" / "+info.pages;image.hidden=false;message.hidden=true;submit.disabled=false;
+    }catch(error){message.textContent=error.message;submit.disabled=true;}
+    finally{loading=false;previous.disabled=page<=1;next.disabled=page>=info.pages;}
+  }
+  form.addEventListener("submit",run(async()=>{
+    if(intakeBusy||closed||loading||image.hidden||selectedCase?.id!==item.id)return;
+    const value=(parent,key)=>parent.querySelector('[name="'+key+'"]').value.trim();
+    const number=(parent,key)=>value(parent,key).replace(",",".");
+    const data={type:kind.value,direction:file.role,reference:value(form,"reference"),issued_on:value(form,"issued_on"),currency:"TND",lines:[],totals:{}};
+    if(kind.value==="credit_note"&&origin.value.trim())data.origin_reference=origin.value.trim();
+    for(const key of ["supplier","customer"]){
+      data[key]={name:value(form,key+"_name")};
+      for(const [suffix,field] of [["fiscal","fiscal_id"],["bank","bank_account"]])if(value(form,key+"_"+suffix))data[key][field]=value(form,key+"_"+suffix);
+    }
+    for(const row of lines.children){
+      const line={};
+      if(value(row,"description"))line.description=value(row,"description");
+      for(const key of ["quantity","unit_price","discount","vat_rate","net","vat","gross"])if(value(row,key))line[key]=number(row,key);
+      data.lines.push(line);
+    }
+    for(const key of ["net","vat","gross"])data.totals[key]=number(form,"total_"+key);
+    intakeBusy=true;submit.disabled=true;
+    try{
+      await api(path+"/manual","POST",{expected_version:info.version,source_digest:info.source_digest,data});
+      dispose();await refreshCases(item.id);
+    }finally{intakeBusy=false;if(editor.isConnected)submit.disabled=false;else renderExtractionSummary();}
+  }));
+  await load(1);
+}
+
 function renderExtractionSummary() {
   const item = selectedCase;
   if (!item) return;
@@ -922,6 +1035,7 @@ function renderExtractionSummary() {
   const tracked = new Set(files.filter(file => file.status === "extracted").map(file => file.invoice_id));
   const total = files.length + item.invoices.filter(invoice => !tracked.has(invoice.id)).length;
   const uncertain = item.invoices.filter(invoice => invoice.uncertain_fields > 0).length;
+  const manualCount = files.filter(file=>file.status==="extracted"&&file.manual).length;
   const remaining = item.invoices.filter(invoice => !invoice.verified).length;
   const editable = ["intake","review"].includes(item.state) && item.role === "expert_comptable";
   byId("referenceHistoryForm").hidden=!editable;
@@ -931,7 +1045,7 @@ function renderExtractionSummary() {
   if(simpleMode)renderLivePlan(item);
   if(simpleMode) byId("uploadResults").hidden = !intakeBusy;
   byId("extractionHeading").textContent = intakeBusy ? "Extraction en cours" : "Bilan de l’extraction";
-  byId("extractionCounts").textContent = total + " fichier(s) · " + item.invoices.length + " extrait(s) · " + uncertain + " avec champs à vérifier · " + files.filter(file=>file.status==="failed").length + " échec(s) · " + files.filter(file=>file.status==="pending").length + " en attente · " + excluded.length + " exclu(s)";
+  byId("extractionCounts").textContent = total + " fichier(s) · " + item.invoices.length + " extrait(s) · " + uncertain + " avec champs à vérifier · " + files.filter(file=>file.status==="failed").length + " échec(s) · " + files.filter(file=>file.status==="pending").length + " en attente · " + excluded.length + " exclu(s)" + (manualCount?" · "+manualCount+" saisi(s) manuellement":"");
   const issues = byId("extractionIssues");
   issues.replaceChildren();
   for (const file of [...unresolved,...excluded]) {
@@ -940,7 +1054,7 @@ function renderExtractionSummary() {
     article.dataset.status = file.status;
     article.append(element("strong",file.filename),element("small", (file.role === "purchase" ? "Achat" : "Vente") + " · " + (file.format || file.filename.split(".").at(-1) || "Format inconnu").toUpperCase()));
     article.append(element("p",file.reason || (file.status==="pending" ? "Extraction interrompue ou fichier non encore traité." : "Fichier non extrait.")));
-    if(file.status==="excluded") article.append(element("p","Exclu par l’expert : "+file.decision_reason,"muted"));
+    if(file.status==="excluded") article.append(element("p",file.decision_reason?"Exclu par l’expert : "+file.decision_reason:"Exclu par l’expert","muted"));
     const actions=element("div",null,"extraction-actions");
     const path="/api/cases/"+item.id+"/intake/"+file.id;
     if(file.has_source) actions.append(control("Pièce originale",async()=>{
@@ -960,24 +1074,22 @@ function renderExtractionSummary() {
       input.setAttribute("aria-label","Remplacer "+file.filename);input.disabled=intakeBusy;
       input.addEventListener("change",run(async()=>{if(input.files[0])await resolveIntake(item,file,input.files[0]);}));
       replace.append(input);actions.append(replace);
-      const details=element("details",null,"intake-exclude");
-      details.append(element("summary","Exclure"));
-      const form=document.createElement("form");
-      const reason=document.createElement("input");reason.required=true;reason.maxLength=512;reason.placeholder="Motif de l’exclusion";reason.setAttribute("aria-label","Motif de l’exclusion de "+file.filename);
-      const submit=element("button","Confirmer l’exclusion");submit.type="submit";submit.disabled=intakeBusy;
-      form.append(reason,submit);
-      form.addEventListener("submit",run(async()=>{
+      if(file.has_source && (["jpeg","png","pdf","image"].includes(file.format)||/\.(jpe?g|png|pdf)$/i.test(file.filename))){
+        const manual=control("Voir et saisir manuellement",()=>openManualIntake(item,file,article));
+        manual.disabled=intakeBusy;actions.append(manual);
+      }
+      const exclude=control("Exclure",async()=>{
         if(intakeBusy || selectedCase?.id!==item.id) return;
-        intakeBusy=true;submit.disabled=true;
+        intakeBusy=true;exclude.disabled=true;
         try{
-          await api(path+"/exclude","POST",{expected_version:selectedCase.version,reason:reason.value});
+          await api(path+"/exclude","POST",{expected_version:selectedCase.version});
           await refreshCases(item.id);
         }finally{intakeBusy=false;renderExtractionSummary();}
         if(selectedCase?.id===item.id&&!unresolvedIntake(selectedCase).length&&!selectedCase.invoices.some(invoice=>!invoice.verified)) {
           if(!await continueAfterVerification(item.id)) await coordinate({automatic:true});
         }
-      }));
-      details.append(form);actions.append(details);
+      });
+      exclude.dataset.action="exclude";exclude.disabled=intakeBusy;actions.append(exclude);
     }
     article.append(actions);issues.append(article);
   }
@@ -1186,7 +1298,7 @@ function renderInvoiceFields(invoice) {
     if (link?.source.box) term.append(control(name, () => focusEvidence(link)));
     else term.textContent = name;
     row.dataset.status = link?.status || "";
-    const status = link && evidenceLabels[link.status];
+    const status = link && (link.source.method==="manual" && link.status!=="missing" ? "Saisi manuellement" : evidenceLabels[link.status]);
     const alternative = link?.source.box && review?.source?.rows?.some(row =>
       row.recognizer === "local-arabic-glyphs" && row.page === link.source.page &&
       row.box.every((v, i) => Number(v) === Number(link.source.box[i])));
@@ -2264,7 +2376,7 @@ function eventSource(event) {
 
 const operationLabels = {
   "case.created": "Dossier créé", "document.uploaded": "Document extrait",
-  "intake.registered":"Fichiers enregistrés","intake.started":"Extraction lancée","intake.failed":"Échec d’extraction","intake.excluded":"Fichier exclu par l’expert",
+  "intake.registered":"Fichiers enregistrés","intake.started":"Extraction lancée","intake.failed":"Échec d’extraction","intake.excluded":"Fichier exclu par l’expert","intake.manual_entered":"Facture saisie par l’expert",
   "invoice.approved": "Facture approuvée", "invoice.corrected": "Facture corrigée",
   "fraud.screened": "Contrôle des anomalies", "fraud.disposition": "Décision sur un signalement",
   "privacy.tokenized": "Données protégées", "privacy.approved": "Données protégées approuvées", "analysis.approved": "Requête approuvée",

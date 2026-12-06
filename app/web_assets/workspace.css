@@ -744,3 +744,21 @@ body.simple-mode #fraudPanel .flagged-invoice .finding{border:0;border-top:1px s
 .privacy-side p{font-size:.82rem;margin:5px 0;}
 .privacy-comparison>small{grid-column:1/-1;}
 @media(max-width:560px){.privacy-comparison{grid-template-columns:1fr;}}
+
+.manual-intake{border-top:1px solid #dce5db;margin-top:14px;padding-top:12px;min-width:0;}
+.manual-heading,.manual-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.manual-heading{justify-content:space-between;}
+.manual-heading h3{font-size:1rem;margin:0;}
+.manual-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;margin-top:12px;}
+.manual-preview{min-width:0;align-self:start;position:sticky;top:12px;background:white;border:1px solid #dce5db;border-radius:8px;padding:10px;overflow:auto;max-height:75vh;}
+.manual-preview img{display:block;width:100%;height:auto;object-fit:contain;cursor:zoom-in;}
+.manual-preview img.manual-zoom{width:150%;max-width:none;cursor:zoom-out;}
+.manual-form{display:grid;gap:10px;min-width:0;}
+.manual-form h4{font-size:.9rem;margin:4px 0;}
+.manual-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+.manual-fields label{font-size:.8rem;min-width:0;}
+.manual-fields input,.manual-fields select{width:100%;min-width:0;box-sizing:border-box;}
+.manual-line{min-width:0;border:1px solid #dce5db;border-radius:7px;padding:8px;margin:0 0 8px;}
+.manual-line legend{font-size:.8rem;}
+@media(max-width:950px){.manual-grid{grid-template-columns:1fr;}.manual-preview{position:static;max-height:60vh;}}
+@media(max-width:420px){.manual-fields{grid-template-columns:1fr;}}

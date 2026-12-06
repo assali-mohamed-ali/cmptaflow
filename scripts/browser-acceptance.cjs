@@ -138,9 +138,8 @@ async function main() {
     const bad = page.locator("#extractionIssues .extraction-issue[data-status=failed]");
     await bad.waitFor();
     assert.equal(await page.locator("#startVerification").isDisabled(), true);
-    await bad.locator("summary").click();
-    await bad.locator("input[required]").fill("Fichier de test illisible");
-    await bad.locator("button[type=submit]").click();
+    assert.equal(await bad.locator('input[placeholder="Motif de l’exclusion"]').count(),0);
+    await bad.locator('[data-action="exclude"]').click();
     await page.locator("#extractionIssues [data-status=excluded]").waitFor();
     const inconsistent = JSON.parse(fs.readFileSync("fixtures/sale-invoice.json", "utf8"));
     inconsistent.reference = "DEMO-ECART-TVA";
@@ -492,9 +491,8 @@ async function main() {
     await failedFile.waitFor();
     assert.equal(await simple.locator("#startVerification").isDisabled(),true);
     if(screenshots) await simple.screenshot({path:path.join(screenshots,"19-extraction-failure.png"),animations:"disabled"});
-    await failedFile.locator("summary").click();
-    await failedFile.locator("input[required]").fill("Pièce synthétique invalide");
-    await failedFile.locator("button[type=submit]").click();
+    assert.equal(await failedFile.locator('input[placeholder="Motif de l’exclusion"]').count(),0);
+    await failedFile.locator('[data-action="exclude"]').click();
     await simple.locator("#extractionIssues [data-status=excluded]").waitFor();
     await simple.locator("#startVerification:enabled").waitFor();
     await simple.locator("#extractedArtifact").click();
