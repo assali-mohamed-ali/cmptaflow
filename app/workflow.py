@@ -746,9 +746,9 @@ class Workflow:
             self._save_intake_metadata(db,case,file_id,meta,"failed")
             return self._change(db,case,session,case["state"],"intake.failed",file_id)
 
-    def exclude_intake(self, token, case_id, file_id, *, expected_version, reason):
-        if not isinstance(reason,str) or not reason.strip() or len(reason)>512:
-            raise ValueError("Justifiez l'exclusion du fichier")
+    def exclude_intake(self, token, case_id, file_id, *, expected_version, reason=None):
+        if reason is not None and (not isinstance(reason,str) or len(reason)>512):
+            raise ValueError("Motif d'exclusion invalide")
         with self._transaction(write=True) as db:
             session = self._session(db,token)
             case = self._case(db,session,case_id,expected_version,states=("intake","review"))
@@ -756,7 +756,7 @@ class Workflow:
             if row["status"] not in ("pending","failed"):
                 raise Conflict("Ce fichier est déjà résolu")
             meta = self._intake_metadata(case,row)
-            meta["decision_reason"] = reason.strip()
+            meta["decision_reason"] = (reason or "").strip() or None
             self._save_intake_metadata(db,case,file_id,meta,"excluded")
             return self._change(db,case,session,case["state"],"intake.excluded",file_id)
 
@@ -768,6 +768,81 @@ class Workflow:
             if row["body"] is None:
                 raise ValueError("La pièce originale n'a pas été conservée")
             return self._open(row["body"],case["client_id"],case_id,"intake-source",file_id)
+
+    def manual_intake_info(self, token, case_id, file_id):
+        with self._transaction() as db:
+            session = self._session(db, token)
+            case = self._case(db, session, case_id, states=("intake", "review"))
+            row = self._intake_row(db, case, file_id)
+            if row["status"] not in ("pending", "failed") or row["body"] is None:
+                raise Conflict("La pièce n’est pas disponible pour la saisie manuelle")
+            body = self._open(row["body"], case["client_id"], case_id, "intake-source", file_id)
+            detected = document_adapters._format(body)
+            if detected in ("png", "jpeg"):
+                document_formats.preview_page(body, "image", 1)
+                pages = 1
+            elif detected == "pdf":
+                with document_formats._open_pdf(body) as pdf:
+                    pages = len(pdf)
+            else:
+                raise ValueError("La saisie manuelle est disponible pour les images et PDF lisibles.")
+            return {"source_digest": _digest(body), "pages": pages, "version": case["version"]}
+
+    def manual_intake_page(self, token, case_id, file_id, page):
+        body = self.intake_source(token, case_id, file_id)
+        detected = document_adapters._format(body)
+        kind = "image" if detected in ("png", "jpeg") else detected
+        return document_formats.preview_page(body, kind, page)
+
+    def manual_intake(self, token, case_id, file_id, *, expected_version, source_digest, data):
+        """Store expert-entered data against the unchanged original; HV1 remains required."""
+        with self._transaction(write=True) as db:
+            session = self._session(db, token)
+            case = self._case(db, session, case_id, expected_version, states=("intake", "review"))
+            row = self._intake_row(db, case, file_id)
+            if row["status"] not in ("pending", "failed") or row["body"] is None:
+                raise Conflict("La pièce n’est plus disponible pour la saisie manuelle")
+            body = self._open(row["body"], case["client_id"], case_id, "intake-source", file_id)
+            digest = _digest(body)
+            if source_digest != digest:
+                raise Conflict("La pièce originale a changé")
+            if db.execute("SELECT 1 FROM documents WHERE case_id=? AND digest=?", (case_id,digest)).fetchone():
+                raise Conflict("Cette pièce est déjà importée. Excluez le doublon.")
+            detected = document_adapters._format(body)
+            if detected in ("png", "jpeg"):
+                kind = "image"
+                document_formats.preview_page(body, kind, 1)
+                pages = 1
+            elif detected == "pdf":
+                kind = "pdf"
+                with document_formats._open_pdf(body) as pdf:
+                    pages = len(pdf)
+            else:
+                raise ValueError("La saisie manuelle nécessite une image ou un PDF lisible.")
+            meta = self._intake_metadata(case,row)
+            document_id = str(uuid4())
+            extraction = {"method":"manual", "kind":kind, "pages":pages, "data":data,
+                          "anchors":{}, "source":{"rows":[], "method":"manual"}}
+            invoice = document_formats.decode(extraction, case_id=case_id, client_id=case["client_id"],
+                                               document_id=document_id, expected_role=meta["role"])
+            if (not invoice.reference or invoice.issued_on is None or invoice.currency != "TND"
+                    or not invoice.supplier or not invoice.supplier.name or not invoice.customer or not invoice.customer.name
+                    or not fraud.posting_inputs_complete(invoice)
+                    or any(value is None for value in (invoice.declared.net,invoice.declared.vat,invoice.declared.gross))):
+                raise ValueError("Renseignez les références, les parties, les lignes et les totaux lisibles de la facture.")
+            db.execute("INSERT INTO documents VALUES (?,?,?,?,?)",
+                       (case_id,document_id,invoice.id,self._seal(body,case["client_id"],case_id,"source",document_id),digest))
+            details=json.dumps({"filename":meta["filename"],"format":detected,"bytes":len(body),"manual":True}).encode()
+            db.execute("INSERT INTO document_details VALUES (?,?,?)",
+                       (case_id,document_id,self._seal(details,case["client_id"],case_id,"file-details",document_id)))
+            db.execute("INSERT INTO extractions VALUES (?,?,?)",
+                       (case_id,document_id,self._seal(json.dumps(extraction).encode(),case["client_id"],case_id,"extraction",document_id)))
+            meta.update(format=detected, manual=True, extraction_failure=meta.get("reason"), reason=None)
+            self._save_intake_metadata(db,case,file_id,meta,"extracted")
+            db.execute("UPDATE intake_files SET invoice_id=?,body=NULL WHERE case_id=? AND id=?",(invoice.id,case_id,file_id))
+            version=self._change(db,case,session,"review","intake.manual_entered",document_id,digest)
+            self._audit(db,case_id,session,version,"intake.manual_data",invoice.id,verification.invoice_digest(invoice))
+            return {"id":invoice.id,"version":version}
 
     @staticmethod
     def _require_resolved_intake(db, case_id):

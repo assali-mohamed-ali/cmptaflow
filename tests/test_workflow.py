@@ -789,3 +789,50 @@ class WorkflowTests(unittest.TestCase):
                 model_dispatch.send("cloud", body=preview["body"].encode(), model="qwen2.5:7b",
                                     timeout=1, api_key="synthetic")
             opener.assert_not_called()
+
+    def test_manual_intake_preserves_original_and_requires_hv1(self):
+        from PIL import Image
+        buffer=BytesIO()
+        Image.new("RGB",(120,80),"white").save(buffer,format="JPEG")
+        body=buffer.getvalue()
+        result=self.workflow.register_intake(self.reviewer,self.case,expected_version=1,
+            files=[{"filename":"failed.jpg","role":"purchase","bytes":len(body)}])
+        file_id=result["ids"][0]
+        _,_,version=self.workflow.prepare_intake_source(self.reviewer,self.case,file_id,
+            expected_version=result["version"],body=body)
+        version=self.workflow.fail_intake(self.reviewer,self.case,file_id,expected_version=version,
+            reason="Missing table",detected="jpeg")
+        info=self.workflow.manual_intake_info(self.reviewer,self.case,file_id)
+        self.assertEqual(info["source_digest"],sha256(body).hexdigest())
+        self.assertEqual(info["pages"],1)
+        with self.assertRaises(AccessDenied):
+            self.workflow.manual_intake_page(self.other,self.case,file_id,1)
+        self.assertTrue(self.workflow.manual_intake_page(self.reviewer,self.case,file_id,1).startswith(b"\x89PNG"))
+        data=json.loads(PURCHASE)
+        with self.assertRaises(Conflict):
+            self.workflow.manual_intake(self.reviewer,self.case,file_id,expected_version=version,
+                source_digest="wrong",data=data)
+        with self.assertRaises(AccessDenied):
+            self.workflow.manual_intake(self.other,self.case,file_id,expected_version=version,
+                source_digest=info["source_digest"],data=data)
+        saved=self.workflow.manual_intake(self.reviewer,self.case,file_id,expected_version=version,
+            source_digest=info["source_digest"],data=data)
+        snapshot=self.workflow.snapshot(self.reviewer,self.case)
+        self.assertEqual(snapshot["intake_files"][0]["status"],"extracted")
+        self.assertTrue(snapshot["intake_files"][0]["manual"])
+        self.assertFalse(snapshot["invoices"][0]["verified"])
+        shown=self.workflow.inspect_invoice(self.reviewer,self.case,saved["id"])
+        self.assertEqual(shown["source_digest"],sha256(body).hexdigest())
+        self.assertEqual(shown["pages"],1)
+        self.assertTrue(all(e["source"]["method"]=="manual" for e in shown["invoice"]["evidence"]))
+        self.approve(saved["id"])
+        self.assertTrue(self.workflow.snapshot(self.reviewer,self.case)["invoices"][0]["verified"])
+
+    def test_exclusion_does_not_require_reason(self):
+        result=self.workflow.register_intake(self.reviewer,self.case,expected_version=1,
+            files=[{"filename":"empty.jpg","role":"purchase","bytes":0}])
+        self.workflow.exclude_intake(self.reviewer,self.case,result["ids"][0],expected_version=result["version"])
+        entry=self.workflow.snapshot(self.reviewer,self.case)["intake_files"][0]
+        self.assertEqual(entry["status"],"excluded")
+        self.assertIsNone(entry["decision_reason"])
+        self.assertTrue(entry["reason"])

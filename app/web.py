@@ -154,13 +154,20 @@ def _api(workflow, environ, method, path):
         return workflow.import_reference_history(token,case_id,expected_version=int(environ.get("HTTP_X_CASE_VERSION","0")),body=_body(environ,1024*1024))
     if method == "POST" and action == "intake/register":
         return workflow.register_intake(token, case_id, **_json_body(environ, "expected_version", "files", limit=1024 * 1024))
-    intake = re.fullmatch(r"intake/([0-9a-f-]{36})/(source|retry|exclude)", action or "")
+    manual_page = re.fullmatch(r"intake/([0-9a-f-]{36})/preview/([1-9][0-9]?)", action or "")
+    if method == "GET" and manual_page:
+        return workflow.manual_intake_page(token,case_id,manual_page[1],int(manual_page[2]))
+    intake = re.fullmatch(r"intake/([0-9a-f-]{36})/(source|retry|exclude|manual)", action or "")
     if intake:
         file_id, operation = intake.groups()
         if method == "GET" and operation == "source":
             return workflow.intake_source(token, case_id, file_id)
+        if method == "GET" and operation == "manual":
+            return workflow.manual_intake_info(token,case_id,file_id)
+        if method == "POST" and operation == "manual":
+            return workflow.manual_intake(token,case_id,file_id,**_json_body(environ,"expected_version","source_digest","data",limit=1024*1024))
         if method == "POST" and operation == "exclude":
-            return {"version": workflow.exclude_intake(token, case_id, file_id, **_json_body(environ,"expected_version","reason"))}
+            return {"version": workflow.exclude_intake(token, case_id, file_id, **_json_body(environ,"expected_version",optional=("reason",)))}
         if method == "POST" and operation == "retry":
             version = int(environ.get("HTTP_X_CASE_VERSION","0"))
             size = int(environ.get("CONTENT_LENGTH") or "0")

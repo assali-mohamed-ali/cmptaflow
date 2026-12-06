@@ -500,7 +500,11 @@ def decode(extraction, *, case_id, client_id, document_id, expected_role=None):
     evidence = []
     for link in invoice.evidence:
         anchor = extraction["anchors"].get(link.field)
-        if anchor is None and extraction["method"] == "xml":
+        if extraction["method"] == "manual":
+            source = Source(case_id, document_id, "manual", path=link.field)
+            status = Observation.CORRECTED if link.status == Observation.OBSERVED else link.status
+            evidence.append(replace(link, source=source, confidence=None, status=status))
+        elif anchor is None and extraction["method"] == "xml":
             source = Source(case_id, document_id, "xml", path=link.field)
             evidence.append(replace(link, source=source))
         elif anchor is None:
