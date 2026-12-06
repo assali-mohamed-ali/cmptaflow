@@ -66,6 +66,19 @@ async function main() {
     assert.equal(workbook.suggestedFilename(), "comptaflow.xlsx");
     await workbook.saveAs(path.resolve(process.env.DEMO_SCRATCH, "agent-rehearsal.xlsx"));
     console.log("PASS: browser coordinator with simulated reviewer clicks reached approved XLSX download");
+
+    await page.getByLabel("Client request").fill("Review invoices with low-confidence source fields");
+    await page.getByLabel("Reporting month").fill("2026-12");
+    await page.getByRole("button", {name: "Create case"}).click();
+    await page.getByText("Missing invoice roles: purchase, sale").waitFor();
+    await upload("sale", path.resolve(process.env.DEMO_FIXTURES, "image-sale.jpg"), "extract_image");
+    await page.getByRole("button", {name: "Review source"}).click();
+    await page.getByLabel("Field path").fill("/totals/net");
+    await page.getByRole("button", {name: "Ask local model for a source candidate"}).click();
+    await page.getByText(/Local model candidate: 200\.000.*verify against the source/).waitFor();
+    await page.getByText("revision 1 · awaiting review", {exact: false}).waitFor();
+    assert.equal(await page.getByLabel("New value").inputValue(), "");
+    console.log("PASS: live OCR uncertainty produced an evidence-linked Ollama candidate without editing the invoice");
   } finally {
     await browser.close();
   }

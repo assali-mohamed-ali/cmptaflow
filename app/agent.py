@@ -33,6 +33,28 @@ class Decision(BaseModel):
     intent: Literal["accounting_report", "fraud_review", "invoice_review"]
 
 
+class CaseCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_version: int = Field(ge=1)
+
+
+class ToolResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    case_version: int = Field(ge=1)
+    state: Literal["analysis_validated", "analysis_invalid", "analysis_uncertain"] | None = None
+
+
+CASE_TOOL_METHODS = {
+    "complete_verification": "complete_verification",
+    "screen_fraud": "screen_fraud",
+    "complete_fraud_review": "complete_fraud_review",
+    "prepare_privacy": "prepare_privacy",
+    "prepare_analysis": "prepare_analysis",
+    "dispatch_local_analysis": "run_analysis",
+    "generate_workbook": "prepare_workbook",
+}
+
+
 class AgentState(TypedDict, total=False):
     run_id: str
     case_id: str
@@ -225,6 +247,23 @@ class Agent:
         with self._lock(case_id):
             yield
 
+    def _execute_case_tool(self, action, token, case_id, *, command, provider):
+        method = CASE_TOOL_METHODS.get(action)
+        if method is None:
+            raise AccessDenied("The requested operation is not an executable coordinator tool")
+        inputs = CaseCommand.model_validate(command)
+        kwargs = inputs.model_dump()
+        if action == "prepare_analysis":
+            kwargs["mode"] = AnalysisMode(provider)
+        if action == "dispatch_local_analysis":
+            kwargs["expected_mode"] = AnalysisMode.LOCAL
+        execute = getattr(self.workflow, method)
+        result = execute(token, case_id, **kwargs)
+        if action == "dispatch_local_analysis":
+            version = self._snapshot(token, case_id)["version"]
+            return ToolResult(case_version=version, state=result)
+        return ToolResult(case_version=result)
+
     def _build(self, token, case_id):
         workflow = self.workflow
 
@@ -283,15 +322,6 @@ class Agent:
                 # After a crash, the business operation may already have committed.
                 # Re-observe the authoritative state instead of replaying a write.
                 return {"pending": None}
-            mutations = {
-                "complete_verification": workflow.complete_verification,
-                "screen_fraud": workflow.screen_fraud,
-                "complete_fraud_review": workflow.complete_fraud_review,
-                "prepare_privacy": workflow.prepare_privacy,
-                "prepare_analysis": workflow.prepare_analysis,
-                "dispatch_local_analysis": workflow.run_analysis,
-                "generate_workbook": workflow.prepare_workbook,
-            }
             pending = GATES.get(action)
             if action == "inspect_missing_fields" and state["missing_roles"]:
                 pending = "missing_documents"
@@ -307,16 +337,17 @@ class Agent:
                     if result["candidate"]:
                         suggested_field = field
                         break
-            if action in mutations:
-                args = {"expected_version": case["version"]}
-                if action == "prepare_analysis":
-                    args["mode"] = state["provider"]
-                if action == "dispatch_local_analysis":
-                    args["expected_mode"] = AnalysisMode.LOCAL
+            if action in CASE_TOOL_METHODS:
                 try:
-                    mutations[action](token, case_id, **args)
+                    result = self._execute_case_tool(
+                        action, token, case_id, command={"expected_version": case["version"]}, provider=state["provider"],
+                    )
                 except (ValueError, Conflict):
                     trace["status"] = "rejected"
+                else:
+                    trace["observed_version"] = result.case_version
+                    if result.state:
+                        trace["result"] = result.state
             workflow.audit_agent(
                 token, case_id, run_id=state["run_id"], tool=action,
                 status=trace["status"], input_version=state["version"],

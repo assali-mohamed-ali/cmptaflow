@@ -5,6 +5,7 @@ import unittest
 from app.agent import Agent, AgentUnavailable, Decision, assess_intake, choose_parser
 from app.workflow import AccessDenied, Conflict, Workflow
 from unittest.mock import patch
+from pydantic import ValidationError
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -91,3 +92,15 @@ class AgentTests(unittest.TestCase):
             self.client, request="Prepare the December ledger summary", period="2026-12", assessed_intent=intent,
         )
         self.assertEqual(self.store.snapshot(self.reviewer, new_case)["assessed_intent"], "accounting_report")
+
+    def test_tool_command_rejects_unknown_arguments_and_privileged_actions(self):
+        agent = Agent(self.store, self.select)
+        with self.assertRaises(ValidationError):
+            agent._execute_case_tool(
+                "screen_fraud", self.reviewer, self.case,
+                command={"expected_version": 1, "reviewer": "spoofed"}, provider="local",
+            )
+        with self.assertRaises(AccessDenied):
+            agent._execute_case_tool(
+                "release_workbook", self.reviewer, self.case, command={"expected_version": 1}, provider="local",
+            )

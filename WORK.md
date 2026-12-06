@@ -8,7 +8,7 @@ Update this file in each pull request that changes the status of a backlog item 
 |---|---|
 | [#1](https://github.com/assali-mohamed-ali/cmptaflow/issues/1) Demo runtime | Groq returned HTTP 403 for both the approved synthetic smoke request and the read-only model lookup. A successful live request remains pending provider access. |
 | [#8](https://github.com/assali-mohamed-ali/cmptaflow/issues/8) Model dispatch | Verify the approved workflow against live Groq transport. Cloud approval, one-shot dispatch and recovery have automated coverage with a simulated transport. |
-| [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Verify live Groq, run candidate extraction from a naturally ambiguous scan through the browser, and complete the bounded-agent requirements listed in the architecture report. |
+| [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Verify live Groq and complete the remaining tool-contract and Linux deployment checks in the architecture report. |
 | [#14](https://github.com/assali-mohamed-ali/cmptaflow/issues/14) Submission | The public base repository is readable anonymously. The source archive, pitch PDF and synthetic workbook are ready for submission. Jury access to the final package, a timed manual comparison for a savings claim, and portal confirmation remain submission steps. |
 
 ## Verified components
@@ -29,7 +29,8 @@ The architecture acceptance branch adds an encrypted, resumable LangGraph
 coordinator. The live browser rehearsal selected scanned-PDF and JSON extraction
 tools with Ollama and reached the approved Excel download. A database built
 with the earlier main commit migrated without changing encrypted document
-bytes. See [the architecture compliance report](ARCHITECTURE_COMPLIANCE.md) for
+bytes. Chromium verified a source-linked candidate from a low-confidence OCR
+field without changing the invoice. See [the architecture compliance report](ARCHITECTURE_COMPLIANCE.md) for
 traceability, test evidence and outstanding checks.
 
 The demo workspace runs with `python -m app.web serve` after provisioning a
