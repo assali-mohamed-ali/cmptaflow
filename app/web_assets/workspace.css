@@ -727,3 +727,20 @@ body.simple-mode #fraudPanel .flagged-invoice .finding{border:0;border-top:1px s
 .reject-fraud{color:#9b352e;border-color:#d6a39e;}
 .invoice-decision-status{font-weight:600;color:#405c4e;font-size:.85rem;margin:8px 0 0;}
 @media(max-width:560px){.flagged-invoice{padding:12px;}.fraud-decision-actions button{flex:1 1 100%;}}
+
+#livePlan{font-size:.82rem;margin:8px 0;border-block:1px solid #dce5db;padding:8px 0;}
+#livePlan summary{font-weight:600;cursor:pointer;}
+#livePlanSteps{padding:0;list-style:none;margin:6px 0;display:grid;gap:6px;max-height:210px;overflow:auto;}
+.live-plan-step{border-left:3px solid #cbd5d1;padding:3px 7px;min-width:0;}
+.live-plan-step[data-state=done]{border-color:#398166;}
+.live-plan-step[data-state=running],.live-plan-step[data-state=waiting]{border-color:#b98a32;}
+.live-plan-step[data-state=error]{border-color:#b34a40;}
+.live-plan-step strong,.live-plan-step small{display:block;font-size:.75rem;overflow-wrap:anywhere;}
+.live-plan-step small{color:#5b6d62;}
+.live-panel[data-collapsed=true] #livePlan{display:none;}
+.privacy-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0;}
+.privacy-side{padding:12px;border:1px solid #dce5db;border-radius:8px;overflow-wrap:anywhere;}
+.privacy-side h3{font-size:.95rem;margin:0 0 6px;}
+.privacy-side p{font-size:.82rem;margin:5px 0;}
+.privacy-comparison>small{grid-column:1/-1;}
+@media(max-width:560px){.privacy-comparison{grid-template-columns:1fr;}}

@@ -37,6 +37,19 @@ def _bank(item):
     )
 
 
+def _same_supplier(left, right):
+    if left.supplier_key and left.supplier_key==right.supplier_key:
+        return True
+    a,b=left.invoice.supplier,right.invoice.supplier
+    if not a or not b:
+        return False
+    af={_reference(item.value) for item in a.fiscal_ids if item.value}
+    bf={_reference(item.value) for item in b.fiscal_ids if item.value}
+    if af and bf:
+        return bool(af & bf)
+    return bool(a.name and b.name and _reference(a.name)==_reference(b.name))
+
+
 def _near_duplicate(current, history):
     invoice = current.invoice
     ref = _reference(invoice.reference or "")
@@ -50,9 +63,10 @@ def _near_duplicate(current, history):
         # Sorting makes the standard-library similarity measure symmetric.
         first, second = sorted((ref, old))
         similarity = SequenceMatcher(None, first, second, autojunk=False).ratio()
-        days = (invoice.issued_on - other.issued_on).days
+        days = abs((invoice.issued_on - other.issued_on).days)
         difference = abs(invoice.declared.gross - other.declared.gross)
-        if days <= 7 and difference <= MINOR_UNIT and similarity >= .85:
+        suffix_match = ref.removesuffix("bis") == old or old.removesuffix("bis") == ref
+        if days <= 7 and difference <= max(MINOR_UNIT, abs(other.declared.gross) * Decimal(".01")) and (similarity >= .85 or suffix_match):
             return _finding(
                 Rule.NEAR_DUPLICATE, current, (item,),
                 f"days={days}, gross delta={difference}, reference similarity={similarity:.1%}",
@@ -81,17 +95,19 @@ def screen_history(records, history, *, client_id, case_id):
         supplier_history = {}
         for item in history:
             candidate = item.invoice
-            if item.supplier_key == row.supplier_key and candidate.issued_on < invoice.issued_on:
+            if _same_supplier(item,row) and candidate.issued_on < invoice.issued_on:
                 supplier_history.setdefault(candidate.id, item)
         earlier = tuple(supplier_history.values())
         comparable = tuple(
             item for item in earlier if item.invoice.currency == invoice.currency
             and item.invoice.direction == invoice.direction
         )
+        # Compare current peers once in stable ingestion order, including adjacent dates.
+        position = next(i for i, item in enumerate(current) if item.invoice.id == invoice.id)
         same_day_peers = tuple(
-            item for item in current if item.invoice.id != invoice.id and item.supplier_key == row.supplier_key
-            and item.invoice.issued_on == invoice.issued_on and item.invoice.currency == invoice.currency
-            and item.invoice.direction == invoice.direction
+            item for item in current[:position] if _same_supplier(item,row)
+            and item.invoice.issued_on is not None and abs((item.invoice.issued_on - invoice.issued_on).days) <= 7
+            and item.invoice.currency == invoice.currency and item.invoice.direction == invoice.direction
         )
         near = _near_duplicate(row, (*comparable, *same_day_peers))
         if near:
@@ -99,7 +115,7 @@ def screen_history(records, history, *, client_id, case_id):
         elif not comparable and not same_day_peers:
             insufficient.append((_revision(invoice), Rule.NEAR_DUPLICATE))
 
-        gross_history = tuple(item for item in comparable if item.invoice.declared.gross is not None)
+        gross_history = tuple(item for item in comparable if item.invoice.declared.gross is not None and item.invoice.declared.gross>0)
         baseline = median([item.invoice.declared.gross for item in gross_history]) if len(gross_history) >= 5 else None
         gross = invoice.declared.gross
         if baseline is None or baseline <= 0 or gross is None:
@@ -113,7 +129,7 @@ def screen_history(records, history, *, client_id, case_id):
         daily = Counter(item.invoice.issued_on for item in earlier)
         today = {
             item.invoice.id: item for item in current
-            if item.invoice.issued_on == invoice.issued_on and item.supplier_key == row.supplier_key
+            if item.invoice.issued_on == invoice.issued_on and _same_supplier(item,row)
         }
         if len(daily) < 10:
             insufficient.append((_revision(invoice), Rule.SUPPLIER_BEHAVIOR))

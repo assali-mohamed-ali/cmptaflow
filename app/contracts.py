@@ -135,8 +135,12 @@ class Invoice:
     declared: Totals
     evidence: tuple[Evidence, ...]
     corrections: tuple[Correction, ...] = ()
+    document_type: str = "invoice"
+    origin_reference: str | None = None
 
     def __post_init__(self):
+        if self.document_type not in ("invoice", "credit_note"):
+            raise ValueError("Unsupported document type")
         if self.schema_version != 1 or self.revision < 1:
             raise ValueError("Unsupported schema version or invoice revision")
         for item in self.evidence:

@@ -52,3 +52,23 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(bank.evidence_ids, ("e-current", "e-earlier"))
         self.assertNotIn("SYNTHETIC", bank.observed)
         self.assertIn((("current", 1), "abnormal_amount"), result.insufficient_history)
+
+    def test_near_duplicate_current_batch_across_dates_once(self):
+        a = dated("first",0,reference="FAC-2026-015")
+        b = dated("second",2,reference="FAC-2026-015-BIS")
+        result = screen_history((a,b),(),client_id="client",case_id="case")
+        self.assertEqual(sum(f.rule == "near_duplicate" for f in result.findings),1)
+
+    def test_imported_history_and_explicit_policy_drive_screening(self):
+        import json
+        from app.reference_history import load, policy_findings
+        from app.contracts import Identifier, Party
+        history={"schema":"comptaflow-reference-v1","records":[
+            {"reference":f"OLD-{i}","issued_on":f"2026-11-{i:02}","direction":"purchase","gross":"100",
+             "supplier":{"name":"Synthetic Supplier","bank_account":"OLD-ACCOUNT"}}
+            for i in range(1,6)],"policy":{"review_threshold":"1000","approved_suppliers":["Other Supplier"]}}
+        records,policy=load(json.dumps(history).encode(),case_id="case",client_id="client")
+        current=dated("new",0,gross="990",bank="NEW-ACCOUNT")
+        result=screen_history((current,),records,client_id="client",case_id="case")
+        self.assertTrue({"abnormal_amount","bank_change"}.issubset({f.rule for f in result.findings}))
+        self.assertEqual({f.rule for f in policy_findings((current,),policy)},{"below_threshold","unknown_supplier"})

@@ -67,3 +67,31 @@ class DocumentFormatTests(unittest.TestCase):
             self.assertEqual((source.method, source.page), ("pdf", 1))
             self.assertTrue(all(Decimal(0) <= coordinate <= Decimal(1) for coordinate in source.box))
             self.assertTrue(preview_page(body, "pdf", 1).startswith(b"\x89PNG"))
+
+    def test_french_xlsx_three_lines_declared_totals_preserved(self):
+        from io import BytesIO
+        from openpyxl import Workbook
+        from app.document_formats import ingest_document
+        book=Workbook()
+        sheet=book.active
+        for row in (
+            ["Société Alpha SARL MEDITEX DISTRIBUTION SARL"],
+            ["Facture N° FAC-2026-001"],["Date émission: 2026-12-01"],["Devise TND"],
+            ["Désignation","Qté","PU HT","TVA","Total HT"],
+            ["Article A",1,1000,.19,1000],
+            ["Article B",1,1010,.19,1010],
+            ["Article C",1,260,.19,260],
+            ["Total HT",2270],["Total TVA",431.3],["Total TTC",2702]
+        ):
+            sheet.append(row)
+        for row in (6,7,8):
+            sheet.cell(row,4).number_format="0%"
+        data=BytesIO()
+        book.save(data)
+        invoice,_=ingest_document(data.getvalue(),"xlsx",**SCOPE,expected_role="purchase")
+        self.assertEqual(len(invoice.lines),3)
+        self.assertEqual(sum(line.net for line in invoice.lines),Decimal("2270"))
+        self.assertEqual(invoice.declared.gross,Decimal("2702"))
+        self.assertEqual(invoice.supplier.name,"Société Alpha SARL")
+        self.assertEqual(invoice.customer.name,"MEDITEX DISTRIBUTION SARL")
+        self.assertTrue(any(e.source.method=="xlsx" and e.source.path for e in invoice.evidence))

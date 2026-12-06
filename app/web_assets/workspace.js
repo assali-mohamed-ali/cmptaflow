@@ -29,6 +29,7 @@ let liveBusy = false;
 let liveCase = null;
 const liveGroups = new Map();
 const liveToolNames = {
+  ocr_contrast_psm6:"OCR de secours · contraste",ocr_contrast_psm11:"OCR de secours · texte dispersé",
   select_parser: "Sélection de l’outil", parse_json: "Parseur JSON", parse_xml: "Parseur XML",
   extract_pdf: "Extraction PDF", extract_image: "OCR image", read_xlsx: "Lecture Excel", complete_verification: "Vérification des factures",
   screen_fraud: "Contrôle des anomalies", complete_fraud_review: "Décisions sur les anomalies",
@@ -63,6 +64,39 @@ function simpleStage(state) {
   if (["report_review", "release_review", "released"].includes(state)) return 3;
   return 2;
 }
+function renderLivePlan(item) {
+  const panel=byId("livePlan");
+  panel.hidden=!item;
+  if(!item)return;
+  const state=item.state;
+  const intent=item.assessed_intent;
+  const files=item.intake_files||[];
+  const failed=files.filter(file=>file.status==="failed"||file.status==="pending").length;
+  const verified=item.invoices.filter(invoice=>invoice.verified).length;
+  const post=!["intake","review"].includes(state);
+  const screened=!["intake","review","verified"].includes(state);
+  const checked=screened&&state!=="fraud_review";
+  const prepared=checked&&state!=="fraud_complete";
+  const authorized=state.startsWith("analysis_")&&!["analysis_review"].includes(state)||reportStates.has(state);
+  const validated=state==="analysis_validated"||reportStates.has(state);
+  const title={invoice_review:"Vérification des factures",fraud_review:"Contrôle des anomalies",accounting_report:"Rapport comptable complet"};
+  byId("livePlanIntent").textContent=title[intent]||intent||"Mission";
+  const steps=[
+    ["Comprendre la demande","done","Intention enregistrée"],
+    ["Identifier les pièces",item.missing_roles.length?"waiting":"done",item.missing_roles.length?item.missing_roles.map(x=>x==="purchase"?"Achats":"Ventes").join(", ")+" manquants":"Rôles requis présents"],
+    ["Extraire les données",intakeBusy?"running":failed?"waiting":item.invoices.length?"done":"waiting",item.invoices.length+" facture(s) · "+failed+" fichier(s) non résolu(s)"],
+    ["Vérifier les factures",post?"done":failed||intakeBusy?"pending":"waiting",verified+"/"+item.invoices.length+" confirmées"],
+  ];
+  if(intent!=="invoice_review")steps.push(["Détecter les anomalies",screened?"done":post?"running":"pending",screened?(fraudReview?.id===item.id?fraudReview.data.findings.length+" signalement(s)":"Contrôles enregistrés"):"Contrôles locaux"],["Décider des anomalies",checked?"done":screened?"waiting":"pending",screened?(fraudReview?.id===item.id?fraudReview.data.dispositions.length+" décision(s) enregistrée(s)":"Décisions enregistrées selon l’état du dossier"):"Expert-comptable"]);
+  if(intent==="accounting_report")steps.push(["Protéger les données",prepared?"done":checked?"running":"pending","Projection minimale locale"],["Autoriser l’analyse",authorized?"done":prepared?"waiting":"pending","Destination et requête exactes"],["Analyser et contrôler",validated?"done":state==="analysis_sending"?"running":["analysis_invalid","analysis_uncertain"].includes(state)?"error":"pending","Vérification comptable indépendante"],["Préparer le classeur",reportStates.has(state)?"done":validated?"running":"pending","Excel"],["Valider le rapport",state==="released"?"done":reportStates.has(state)?"waiting":"pending","Approbation humaine"]);
+  byId("livePlanSteps").replaceChildren(...steps.map(([name,status,detail])=>{
+    const row=element("li",null,"live-plan-step");
+    row.dataset.state=status;
+    row.append(element("strong",name),element("small",detail));
+    return row;
+  }));
+}
+
 function refreshSimpleShell() {
   if (!simpleMode) return;
   const inMission = selectedCase && activeView !== "create" && activeView !== "dossiers";
@@ -81,6 +115,7 @@ function refreshSimpleShell() {
     liveCase = inMission ? selectedCase.id : null;
     byId("liveState").textContent = inMission ? "Lecture des opérations…" : "Prêt pour une mission";
   }
+  renderLivePlan(inMission ? selectedCase : null);
   if (inMission) {
     byId("liveState").textContent = coordinatorRun ? "Traitement en cours" : stageLabel(selectedCase.state);
     refreshLive();
@@ -95,7 +130,7 @@ async function refreshLive() {
     if (liveCase !== id) return;
     const visible = events.filter(e => e.event.startsWith("agent.") || [
       "case.created", "document.uploaded", "invoice.approved", "invoice.corrected", "intake.registered", "intake.started", "intake.failed", "intake.excluded",
-      "fraud.screened", "fraud.disposition", "privacy.tokenized", "privacy.approved",
+      "history.imported","history.screened","fraud.screened", "fraud.disposition", "privacy.tokenized", "privacy.approved",
       "analysis.approved", "workbook.approved", "workbook.released", "workbook.downloaded"
     ].includes(e.event));
     if (!events.length) return;
@@ -137,6 +172,8 @@ async function refreshLive() {
       list.firstElementChild.remove();
     }
     if (nearEnd) list.scrollTop = list.scrollHeight;
+    const progress=await api("/api/cases/"+id);
+    if(liveCase===id && progress.id===selectedCase?.id && progress.version>=selectedCase.version) renderLivePlan(progress);
   } catch {
     if (liveCase === id) byId("liveState").textContent = "Activité momentanément indisponible";
   } finally { liveBusy = false; }
@@ -886,8 +923,11 @@ function renderExtractionSummary() {
   const uncertain = item.invoices.filter(invoice => invoice.uncertain_fields > 0).length;
   const remaining = item.invoices.filter(invoice => !invoice.verified).length;
   const editable = ["intake","review"].includes(item.state) && item.role === "expert_comptable";
+  byId("referenceHistoryForm").hidden=!editable;
+  byId("referenceHistoryStatus").textContent=item.reference_history?item.reference_history.count+" référence(s) importée(s) et conservée(s) localement.":"Aucun historique externe importé. Les anciens dossiers de cette société restent utilisés.";
   const summary = byId("extractionSummary");
   summary.hidden = !total && !intakeBusy;
+  if(simpleMode)renderLivePlan(item);
   if(simpleMode) byId("uploadResults").hidden = !intakeBusy;
   byId("extractionHeading").textContent = intakeBusy ? "Extraction en cours" : "Bilan de l’extraction";
   byId("extractionCounts").textContent = total + " fichier(s) · " + item.invoices.length + " extrait(s) · " + uncertain + " avec champs à vérifier · " + files.filter(file=>file.status==="failed").length + " échec(s) · " + files.filter(file=>file.status==="pending").length + " en attente · " + excluded.length + " exclu(s)";
@@ -963,6 +1003,17 @@ async function resolveIntake(item,file,replacement) {
     if(!await continueAfterVerification(item.id)) await coordinate({automatic:true});
   }
 }
+byId("referenceHistoryForm").addEventListener("submit",run(async event=>{
+  const item=selectedCase;
+  const file=event.target.elements.file.files[0];
+  if(!item||!file||intakeBusy)return;
+  const button=event.target.querySelector("button");
+  button.disabled=true;
+  try{
+    await api("/api/cases/"+item.id+"/reference-history","POST",file,{"X-Case-Version":item.version});
+    if(selectedCase?.id===item.id)await refreshCases(item.id);
+  }finally{button.disabled=false;}
+}));
 function renderDocuments() {
   if (!selectedCase) return;
   renderExtractionSummary();
@@ -970,7 +1021,7 @@ function renderDocuments() {
   const status = byId("documentStatus").value;
   const matching = selectedCase.invoices.filter((invoice) =>
     (!status || invoice.verified === (status === "verified")) &&
-    [invoice.filename, invoice.reference, invoice.supplier].some((value) => (value || "").toLocaleLowerCase().includes(query)));
+    [invoice.filename, invoice.reference, invoice.supplier, invoice.customer].some((value) => (value || "").toLocaleLowerCase().includes(query)));
   const invoices = pageRows("invoices", matching, renderDocuments);
   if (!invoices.length) {
     byId("invoices").replaceChildren(element("p", query || status ? "Aucune facture ne correspond." : "Les factures importées apparaîtront ici.", "muted"));
@@ -982,13 +1033,13 @@ function renderDocuments() {
     summary.append(
       control(invoice.filename || invoice.reference || "Ouvrir la facture", () => openInvoice(invoice.id)),
       element("small", [invoice.reference, invoice.id.slice(0,8)].filter(Boolean).join(" · ")),
-      element("small", [invoice.direction === "purchase" ? "Achat" : "Vente", invoice.supplier, invoice.issued_on].filter(Boolean).join(" · "))
+      element("small", [invoice.direction === "purchase" ? "Achat" : "Vente", (invoice.direction === "sale" ? invoice.customer : invoice.supplier), invoice.issued_on].filter(Boolean).join(" · "))
     );
     return [summary, invoice.description, money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
       element("span", invoice.verified ? "Vérifiée" : "À vérifier", "invoice-state")];
   })) : table(["Fichier", "ID", "Description", "Référence", "Fournisseur", "Date", "HT", "TVA", "TTC", "État", "Alertes"], invoices.map((invoice) => [
     control(invoice.filename || (invoice.verified ? "Consulter la facture" : "Vérifier la facture"), () => openInvoice(invoice.id)),
-    invoice.id.slice(0, 8), invoice.description, invoice.reference, invoice.supplier, invoice.issued_on,
+    invoice.id.slice(0, 8), invoice.description, invoice.reference, (invoice.direction === "sale" ? invoice.customer : invoice.supplier), invoice.issued_on,
     money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
     `Extraite · ${invoice.verified ? "Vérifiée" : "À vérifier"}`,
     review ? review.findings.filter((finding) => finding.invoices.some(([id]) => id === invoice.id)).length : "—",
@@ -1026,6 +1077,17 @@ function renderPrivacy(item, review) {
     ["Empreinte de la projection", "SHA-256 " + review.digest],
   ]);
   byId("privacyBody").textContent = JSON.stringify(data, null, 2);
+  const before=element("div",null,"privacy-side");
+  const after=element("div",null,"privacy-side");
+  before.append(element("h3","Sur cet ordinateur"),element("p","Originaux, noms, matricules et RIB conservés localement"));
+  const sample=item.invoices.find(invoice=>invoice.id===review.local_comparison?.invoice_id);
+  if(sample)before.append(element("p",sample.reference||sample.filename),element("p",sample.direction==="sale"?sample.customer:sample.supplier),element("p",money(sample.totals.gross)));
+  after.append(element("h3","Projection protégée"),element("p","Identifiants pseudonymes, sens et montants nécessaires uniquement"));
+  // Match the selected sample using the server-authenticated local comparison.
+  const protectedSample=data.invoices.find(invoice=>invoice.token===review.local_comparison?.token);
+  if(protectedSample)after.append(element("p",protectedSample.token),element("p","Identités et RIB : retirés"),element("p",protectedSample.lines.length+" ligne(s) protégée(s)"));
+  byId("privacyComparison").replaceChildren(before,after);
+  byId("privacyComparison").append(element("small","Même facture avant et après protection. Correspondance conservée localement ; aucun envoi à ce stade.","muted"));
 }
 
 const amounts = {net: "Montant HT", vat: "TVA", gross: "Montant TTC"};
@@ -1349,6 +1411,8 @@ const fraudRules = {
   duplicate: "Doublon exact", arithmetic: "Écart arithmétique", vat: "Incohérence de TVA",
   near_duplicate: "Doublon potentiel", bank_change: "Changement de RIB",
   abnormal_amount: "Montant inhabituel", supplier_behavior: "Fréquence inhabituelle du fournisseur",
+  outside_period: "Facture hors période", incomplete_data: "Contrôle incomplet", credit_without_origin: "Avoir sans origine vérifiée",
+  below_threshold:"Montant proche du seuil",unknown_supplier:"Fournisseur hors registre",related_party:"Partie liée",
 };
 
 function showFraud(data) {
@@ -1397,7 +1461,7 @@ function renderFraud() {
       const invoice = selectedCase.invoices.find(row => row.id === invoiceId);
       groupCard.append(element("h3", invoice?.filename || invoice?.reference || "Facture signalée"));
       if (invoice) {
-        groupCard.append(element("p", [invoice.reference, invoice.supplier, money(invoice.totals.gross)].filter(Boolean).join(" · "), "finding-context"));
+        groupCard.append(element("p", [invoice.reference, (invoice.direction === "sale" ? invoice.customer : invoice.supplier), money(invoice.totals.gross)].filter(Boolean).join(" · "), "finding-context"));
         groupCard.append(control("Consulter la facture", () => openInvoice(invoiceId)));
       }
       findings.append(groupCard);
@@ -1453,11 +1517,11 @@ function renderFraud() {
           (rows.find(row => row.id === finding.invoices[0][0])?.reference || "Référence manquante")));
       }
       facts.append(rows.length ? table(
-        ["Facture", "Date", "Fournisseur", "TTC", ...(finding.rule === "bank_change" ? ["RIB masqué"] : [])],
+        ["Facture", "Date", "Contrepartie", "TTC", ...(finding.rule === "bank_change" ? ["RIB masqué"] : [])],
         rows.map((invoice) => [
           selectedCase.invoices.some((row) => row.id === invoice.id)
             ? control(invoice.reference || "Facture du dossier", () => openInvoice(invoice.id)) : invoice.reference,
-          invoice.issued_on, invoice.supplier, money(invoice.gross), ...(finding.rule === "bank_change" ? [invoice.bank] : []),
+          invoice.issued_on, (invoice.direction === "sale" ? invoice.customer : invoice.supplier), money(invoice.gross), ...(finding.rule === "bank_change" ? [invoice.bank] : []),
         ]),
       ) : element("p", "Les révisions liées ne sont plus disponibles."));
     }));
@@ -1477,7 +1541,8 @@ function renderFraud() {
     }
     if (!pending) continue;
     const actions = element("div", null, "fraud-decision-actions");
-    const blocked = rejected || group.some(finding => finding.blocks_posting);
+    const incomplete=selectedCase.assessed_intent==="accounting_report" && selectedCase.invoices.find(row=>row.id===invoiceId)?.posting_inputs_complete===false;
+    const blocked = rejected || incomplete || group.some(finding => finding.blocks_posting);
     async function decide(decision) {
       const dossier = selectedCase.id;
       for (const button of actions.querySelectorAll("button")) button.disabled = true;
@@ -1503,7 +1568,7 @@ function renderFraud() {
     const reject = control("Rejeter la facture", () => decide("reject"), "quiet reject-fraud");
     reject.dataset.decision = "reject";
     actions.append(approve, reject);
-    if (blocked) card.append(element("p", "L’approbation est indisponible tant que l’incohérence comptable n’est pas corrigée.", "help"));
+    if (blocked) card.append(element("p", incomplete?"Avertissement : données nécessaires à la comptabilisation manquantes. Consultez la pièce pour la corriger ou rejetez-la.":"L’approbation est indisponible tant que l’incohérence comptable n’est pas corrigée.", "help"));
     card.append(actions);
   }
   byId("finishFraud").hidden = !pending;
@@ -1523,6 +1588,11 @@ byId("fraudStatus").addEventListener("change", renderFraud);
 
 function explainFinding(finding) {
   const {rule, observed, expected} = finding;
+  if (rule === "outside_period") return "Date de la pièce : " + observed + " · période demandée : " + expected;
+  if (rule === "below_threshold") return "Montant "+money(observed)+" · seuil déclaré "+money(expected);
+  if (["unknown_supplier","related_party"].includes(rule)) return observed+" · "+expected;
+  if (rule === "incomplete_data" || rule === "credit_without_origin") return observed + " · " + expected;
+  if (rule === "duplicate" && observed === "duplicate sales reference") return "Ce numéro de vente est déjà utilisé.";
   if (rule === "duplicate") return observed === "document digest"
     ? "Les deux fichiers ont la même empreinte numérique."
     : "Le fournisseur, la référence, la devise et le montant TTC correspondent.";

@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from app import analysis_validation, document_adapters, document_formats, fraud, fraud_history, ingestion, local_agent, model_dispatch, privacy, reports, verification
+from app import analysis_validation, document_adapters, document_formats, fraud, fraud_history, ingestion, local_agent, model_dispatch, privacy, reports, verification, reference_history
 from app.contracts import AnalysisMode
 
 _UNSET = object()
@@ -78,6 +78,9 @@ CREATE TABLE IF NOT EXISTS documents(
     case_id TEXT NOT NULL REFERENCES cases(id), id TEXT NOT NULL,
     invoice_id TEXT NOT NULL, body BLOB NOT NULL, digest TEXT NOT NULL,
     PRIMARY KEY(case_id, id), UNIQUE(case_id, invoice_id)
+);
+CREATE TABLE IF NOT EXISTS reference_histories(
+    case_id TEXT PRIMARY KEY REFERENCES cases(id), body BLOB NOT NULL, digest TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS intake_files(
     case_id TEXT NOT NULL REFERENCES cases(id), id TEXT NOT NULL,
@@ -595,13 +598,17 @@ class Workflow:
                     "id": invoice.id, "direction": invoice.direction, "revision": invoice.revision,
                     "reference": invoice.reference, "digest": digest,
                     "description": " ; ".join(line.description for line in invoice.lines if line.description)[:240] or None,
-                    "supplier": invoice.supplier.name if invoice.supplier else None, "issued_on": invoice.issued_on,
+                    "supplier": invoice.supplier.name if invoice.supplier else None,
+                    "customer": invoice.customer.name if invoice.customer else None, "issued_on": invoice.issued_on,
                     "totals": asdict(invoice.declared), "currency": invoice.currency,
                     **self._document_details(db, case, document),
                     "verified": approvals.get((invoice.id, invoice.revision)) == digest,
                     "uncertain_fields": sum(e.status.value in ("missing", "uncertain") for e in invoice.evidence),
+                    "posting_inputs_complete": fraud.posting_inputs_complete(invoice),
                 })
+            reference, _, reference_digest = self._reference_history(db,case)
             return {
+                "reference_history": {"count":len(reference),"digest":reference_digest} if reference_digest else None,
                 "conversation": [json.loads(self._open(turn["body"], case["client_id"], case_id, "turn", str(turn["sequence"])))
                                  for turn in db.execute("SELECT sequence,body FROM conversation WHERE case_id=? ORDER BY sequence",
                                                         (case_id,))],
@@ -810,6 +817,9 @@ class Workflow:
                 self._save_intake_metadata(db,case,intake_id,meta,"extracted")
                 db.execute("UPDATE intake_files SET invoice_id=?,body=NULL WHERE case_id=? AND id=?", (invoice.id,case_id,intake_id))
             version = self._change(db, case, session, "review", "document.uploaded", document_id, digest)
+            for operation in (extraction or {}).get("tool_trace", ()):
+                self._audit(db, case_id, session, version, "agent." + operation["status"],
+                            f"{document_id}/{version}/{operation['tool']}")
             if extraction and isinstance(extraction.get("source"), dict):
                 methods = {row.get("method") for row in extraction["source"].get("rows", ())}
                 for method, tool in (("ocr", "tesseract_ocr"), ("pdf", "pdf_text")):
@@ -916,6 +926,27 @@ class Workflow:
             )
             return self._change(db, case, session, "verified", "case.verified")
 
+    def import_reference_history(self, token, case_id, *, expected_version, body):
+        with self._transaction(write=True) as db:
+            session=self._session(db,token)
+            case=self._case(db,session,case_id,expected_version,states=("intake","review"))
+            records,_=reference_history.load(body,case_id=case_id,client_id=case["client_id"])
+            digest=_digest(body)
+            sealed=self._seal(body,case["client_id"],case_id,"reference-history")
+            db.execute("INSERT OR REPLACE INTO reference_histories VALUES (?,?,?)",(case_id,sealed,digest))
+            version=self._change(db,case,session,case["state"],"history.imported",str(len(records)),digest)
+            return {"version":version,"count":len(records)}
+
+    def _reference_history(self, db, case):
+        row=db.execute("SELECT body,digest FROM reference_histories WHERE case_id=?",(case["id"],)).fetchone()
+        if row is None:
+            return (),{},None
+        body=self._open(row["body"],case["client_id"],case["id"],"reference-history")
+        if _digest(body)!=row["digest"]:
+            raise Conflict("Reference history digest mismatch")
+        records,policy=reference_history.load(body,case_id=case["id"],client_id=case["client_id"])
+        return records,policy,row["digest"]
+
     def screen_fraud(self, token, case_id, *, expected_version):
         with self._transaction(write=True) as db:
             session = self._session(db, token)
@@ -930,7 +961,8 @@ class Workflow:
             )
             db.execute("INSERT INTO local_identity_maps VALUES (?, ?, ?)", (case_id, map_version, mapping))
             self._audit(db, case_id, session, map_version, "privacy.tokenized", digest=_digest(mapping))
-            history = []
+            reference, policy, reference_digest = self._reference_history(db,case)
+            history = list(reference)
             markers = ",".join("?" for _ in POST_VERIFICATION_STATES)
             for prior in db.execute(
                 f"""SELECT ledger.* FROM cases ledger JOIN dossiers d ON d.case_id=ledger.id
@@ -941,7 +973,10 @@ class Workflow:
                 history.extend(replace(record, invoice=replace(record.invoice, client_id=case["client_id"])) for record in records)
             scope = {"client_id": case["client_id"], "case_id": case_id}
             history_result = fraud_history.screen_history(current, history, **scope)
-            findings = (*fraud.screen(current, history=history, **scope), *history_result.findings)
+            findings = (*fraud.screen(current, history=history, period=case["period"], **scope), *history_result.findings,
+                        *reference_history.policy_findings(current,policy))
+            if reference_digest:
+                self._audit(db,case_id,session,map_version,"history.screened",str(len(reference)),reference_digest)
             body = json.dumps({
                 "findings": [asdict(item) for item in findings],
                 "insufficient_history": history_result.insufficient_history,
@@ -975,6 +1010,8 @@ class Workflow:
             if finding is None:
                 raise AccessDenied("Finding is unavailable")
             result = []
+            reference, _, _ = self._reference_history(db,case)
+            reference_rows={record.invoice.id:record.invoice for record in reference}
             for invoice_id, revision in finding.invoices[:20]:
                 row = db.execute(
                     """SELECT ledger.* FROM documents f JOIN dossiers d ON d.case_id=f.case_id
@@ -982,9 +1019,12 @@ class Workflow:
                     (case["company_id"], invoice_id),
                 ).fetchone()
                 if row is None:
-                    continue
-                document = self._document(db, row["id"], invoice_id)
-                invoice = self._invoice(db, row, document)
+                    invoice=reference_rows.get(invoice_id)
+                    if invoice is None:
+                        continue
+                else:
+                    document = self._document(db, row["id"], invoice_id)
+                    invoice = self._invoice(db, row, document)
                 if invoice.revision != revision:
                     continue
                 bank = None
@@ -993,6 +1033,7 @@ class Workflow:
                     bank = ", ".join("•••• " + account[-4:] if len(account) > 4 else "••••" for account in accounts) or None
                 result.append({"id": invoice.id, "reference": invoice.reference, "issued_on": invoice.issued_on,
                                "supplier": invoice.supplier.name if invoice.supplier else None,
+                               "customer": invoice.customer.name if invoice.customer else None, "direction": invoice.direction,
                                "gross": invoice.declared.gross, "bank": bank})
             return result
 
@@ -1035,6 +1076,10 @@ class Workflow:
                 or any(recorded.get(finding.id) is fraud.Decision.EXCLUDE for finding in group)
             ):
                 raise Conflict("An inconsistent or excluded invoice cannot be approved")
+            if decision == "approve" and self._intent(db,case)=="accounting_report":
+                invoice=self._invoice(db,case,self._document(db,case_id,invoice_id))
+                if not fraud.posting_inputs_complete(invoice):
+                    raise Conflict("Les données comptables requises sont manquantes. Corrigez la pièce ou rejetez-la.")
             disposition = fraud.Decision.DISMISS if decision == "approve" else fraud.Decision.EXCLUDE
             # This is a machine-generated action label, not a fabricated expert justification.
             reason = "Décision explicite : facture approuvée" if decision == "approve" else "Décision explicite : facture rejetée"
@@ -1050,7 +1095,11 @@ class Workflow:
             session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("fraud_review",))
             findings, dispositions, _, _ = self._screening(db, case)
-            fraud.posting_exclusions(findings, dispositions)
+            exclusions=fraud.posting_exclusions(findings, dispositions)
+            if self._intent(db,case)=="accounting_report":
+                current,_=self._verified_records(db,case)
+                if any((record.invoice.id,record.invoice.revision) not in exclusions and not fraud.posting_inputs_complete(record.invoice) for record in current):
+                    raise Conflict("Les données nécessaires à la comptabilisation sont incomplètes. Corrigez les pièces concernées.")
             return self._change(db, case, session, "fraud_complete", "fraud.reviewed")
 
     def prepare_privacy(self, token, case_id, *, expected_version):
@@ -1109,7 +1158,15 @@ class Workflow:
             body = self._open(row["body"], case["client_id"], case_id, "privacy", row["version"])
             if _digest(body) != row["digest"]:
                 raise Conflict("Stored projection does not match its recorded digest")
-            return {"version": case["version"], "digest": row["digest"], "body": body.decode("ascii")}
+            mapping=privacy.decrypt_map(self.key,row["identity_map"],client_id=case["client_id"],case_id=case_id,revision=row["version"])
+            protected=json.loads(body)
+            sample=next((item for item in protected["invoices"] if item["category_code"]!="excluded"),None)
+            comparison=None
+            if sample:
+                entry=mapping.get(sample["token"])
+                if entry and entry["type"]=="invoice":
+                    comparison={"invoice_id":entry["value"],"token":sample["token"]}
+            return {"version": case["version"], "digest": row["digest"], "body": body.decode("ascii"),"local_comparison":comparison}
 
     def approve_privacy(self, token, case_id, *, expected_version, digest):
         with self._transaction(write=True) as db:

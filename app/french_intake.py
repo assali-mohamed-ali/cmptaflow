@@ -7,7 +7,7 @@ two XML dialects. These adapters normalise those layouts into the same invoice
 payload the workspace already reviews and verifies.
 """
 
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 import json
@@ -41,18 +41,18 @@ TOTAL_LABELS = (
     ("total tva", "vat"),
     ("montant tva", "vat"),
 )
-SUFFIX = re.compile(r"\b(SUARL|SARL|SASU|SAS|EURL|SNC|SA|SE|GMBH|LTD)\b")
+SUFFIX = re.compile(r"\b(SUARL|SARL|SASU|SAS|EURL|SNC|SA|SE|GMBH|LTD)\b",re.I)
 REFERENCE = re.compile(r"\bN[°ºo]\s*([A-Z]{1,4}[-/][0-9]{2,4}(?:[-/][A-Z0-9]+)*)")
 ISO_DATE = re.compile(r"\b(20[0-9]{2}-[0-9]{2}-[0-9]{2})\b")
 FISCAL_ID = re.compile(r"\b([0-9]{6,7}/[A-Z]/[A-Z]/[A-Z]/[0-9]{3})\b")
 IBAN = re.compile(r"\bTN[0-9]{2}(?:\s?[0-9]{4}){4,5}\s?[0-9]{0,4}\b")
-AMOUNT = re.compile(r"-?[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})*(?:[.,][0-9]{1,6})?|-?[0-9]+(?:[.,][0-9]{1,6})?")
+AMOUNT = re.compile(r"[-−]?(?:[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,][0-9]{1,6})?")
 NUMBER_CELL = re.compile(r"^[^A-Za-z]*$")
 MERGED = re.compile(
     r"^(?P<desc>.*?[^\d\s])\s+(?P<qty>-?[0-9]{1,6})\s+"
-    r"(?P<price>-?[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})*(?:[.,][0-9]{1,6})?)\s+"
+    r"(?P<price>-?(?:[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,][0-9]{1,6})?)\s+"
     r"(?P<rate>[0-9]{1,2}(?:\s*%)?)\s+"
-    r"(?P<total>-?[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})*(?:[.,][0-9]{1,6})?)"
+    r"(?P<total>-?(?:[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,][0-9]{1,6})?)"
     r"(?:\s+\S{1,3})?\s*$"
 )
 SPACES = ("\u00a0", "\u202f", "\u2009", "\u2007")
@@ -175,6 +175,10 @@ def _lookup_party(texts, markers):
         norm = normalize(text)
         for marker in markers:
             if norm == marker or norm.startswith(marker + " ") or (" " + marker + " ") in (" " + norm + " "):
+                if norm.startswith(marker + " ") and ":" in text:
+                    explicit=_company(text.split(":",1)[1])
+                    if explicit:
+                        return explicit,index
                 pieces = [part for part in re.split(r"\s{2,}|[|•]", text) if part.strip()]
                 for piece in reversed(pieces):
                     value = _company(piece)
@@ -241,11 +245,6 @@ def _issued_on(texts):
             match = ISO_DATE.search(text)
             if match:
                 return match[1]
-    for text in texts:
-        if "echeance" in normalize(text):
-            match = ISO_DATE.search(text)
-            if match:
-                return (date.fromisoformat(match[1]) - timedelta(days=30)).isoformat()
     return None
 
 
@@ -270,7 +269,15 @@ def _find_header(cells):
     norms = [normalize(text) for text, _meta in cells]
     for index, norm in enumerate(norms):
         if norm in LINE_LABELS:
-            return index, index
+            end = index
+            found = set()
+            for offset in range(index + 1, min(index + 8, len(cells))):
+                column = _header_index(norms[offset])
+                if column not in ("qty", "unit", "rate", "net") or column in found:
+                    break
+                found.add(column)
+                end = offset
+            return index, end
         if "designation" in norm and ("pu ht" in norm or "prix unitaire" in norm or "tva" in norm):
             return index, index
     for index in range(len(cells)):
@@ -317,11 +324,18 @@ def _line_payload(description, numbers, meta):
     rate = rate_value(values[rate_index][0]) if rate_index is not None else None
     rest = [value for index, value in enumerate(values) if index != rate_index]
     discount = None
+    if rate_index is None and len(rest) == 4:
+        # Numeric Excel/PDF VAT cells may omit the percent sign. Use the
+        # documented column order, not a guessed arithmetic fit.
+        quantity, unit_price, numeric_rate, net = (value[1] for value in rest)
+        if numeric_rate is not None and numeric_rate in (Decimal(0), Decimal(7), Decimal(13), Decimal(19)):
+            rate = numeric_rate
+            rest = [rest[0], rest[1], rest[3]]
     if rate_index is None and len(rest) == 5:
         discount = rest[2][1]
         rest = [rest[0], rest[1], rest[3], rest[4]]
     if len(rest) >= 3:
-        quantity, unit_price, net = _best_order([value[1] for value in rest[:3]])
+        quantity, unit_price, net = (value[1] for value in rest[:3])
     elif len(rest) == 2:
         quantity, unit_price = rest[0][1], rest[1][1]
         net = quantity * unit_price if quantity is not None and unit_price is not None else None
@@ -569,25 +583,13 @@ def _totals(cells, start=0):
 def _finish(items, anchors, lines, totals, meta_rows, method, source):
     if not lines:
         raise IntakeError("Le document ne contient aucune ligne de facture lisible")
-    net_total = sum((Decimal(line["net"]) for line in lines), Decimal(0))
-    vat_total = sum((Decimal(line.get("vat", "0")) for line in lines), Decimal(0))
+    # Never replace a source-declared total by a recalculated value: discrepancies
+    # are precisely what the independent screening stage must detect.
     values = {key: totals.get(key, (None, None))[0] for key in ("net", "vat", "gross")}
-    # A declared total is trusted unless it is unreadable or has the wrong sign.
-    if values["net"] is None or (net_total and (values["net"] < 0) != (net_total < 0)):
-        values["net"] = net_total if values["net"] is None or abs(values["net"] - net_total) > Decimal("1") else values["net"]
-    if values["vat"] is None or (vat_total and (values["vat"] < 0) != (vat_total < 0)):
-        values["vat"] = vat_total if values["vat"] is None or abs(values["vat"] - vat_total) > Decimal("1") else values["vat"]
-    if values["gross"] is None:
-        values["gross"] = values["net"] + values["vat"]
-    else:
-        computed = values["net"] + values["vat"]
-        limit = max(Decimal("1"), abs(computed) * Decimal("0.1"))
-        if abs(values["gross"] - computed) > limit:
-            values["gross"] = computed
     items["lines"] = lines
-    items["totals"] = {key: amount_text(value) for key, value in values.items()}
+    items["totals"] = {key: amount_text(value) for key, value in values.items() if value is not None}
     rates = [line.get("vat_rate") for line in lines]
-    if rates and rates[0] is not None and all(rate == rates[0] for rate in rates):
+    if values["vat"] is not None and rates and rates[0] is not None and all(rate == rates[0] for rate in rates):
         items["totals"]["vat_by_rate"] = [{"rate": rates[0], "value": amount_text(values["vat"])}]
         if "/lines/0/vat_rate" in anchors and "/totals/vat" in anchors:
             anchors["/totals/vat_by_rate/0/rate"] = dict(anchors["/lines/0/vat_rate"])
@@ -616,28 +618,28 @@ def from_rows(rows, *, expected_role, method="document", kind=None):
             continue
         for part in _split_merged(text):
             if part:
-                cells.append((part, {
+                cells.append((part, ({"path":row["path"],"method":"xlsx"} if row.get("path") else {
                     "page": row.get("page"),
                     "box": row.get("box"),
                     "confidence": row.get("confidence"),
                     "method": row.get("method", method),
-                }))
+                })))
     header = _find_header(cells)
     if header is not None:
         header_start, header_end = header
         start = header_end + 1
         while start < len(cells) and _is_noise(cells[start][0]):
             start += 1
-        table = _geometry_lines(cells, header_start, header_end, start) if kind == "pdf" else None
-        if table is None or not table[0]:
-            lines, anchors, stop = _parse_lines(cells, start)
-        else:
-            lines, anchors, stop = table
+        table = _geometry_lines(cells, header_start, header_end, start) if kind in ("pdf", "image") else None
+        parsed = _parse_lines(cells, start)
+        # Prefer the candidate that retains more distinct source rows, not the one
+        # whose amounts happen to match the declared totals.
+        lines, anchors, stop = table if table and len(table[0]) > len(parsed[0]) else parsed
     else:
         lines, anchors, stop = _parse_lines(cells, _first_line_start(cells))
         if not lines:
             raise IntakeError("Le tableau des lignes (Désignation, Qté, PU HT, TVA) est introuvable")
-    totals = _totals(cells, 0)
+    totals = _totals(cells, stop)
     if not lines:
         raise IntakeError("Le tableau des lignes (Désignation, Qté, PU HT, TVA) est introuvable")
     reference = _reference(texts)
@@ -658,8 +660,15 @@ def from_rows(rows, *, expected_role, method="document", kind=None):
         if first and second:
             merged_supplier, merged_customer = first, second
             break
+    if supplier:
+        first, second = _split_parties(supplier)
+        if second:
+            supplier = first
+            customer = second if not customer or customer == first or customer == supplier else customer
     supplier = supplier or merged_supplier
     customer = customer or merged_customer
+    if merged_customer and (not customer or normalize(customer)==normalize(supplier or "") or normalize(merged_customer) in normalize(customer)):
+        customer = merged_customer
     fiscal = [match[1] for text in texts for match in [FISCAL_ID.search(text)] if match]
     bank = next((match[0] for text in texts for match in [IBAN.search(text)] if match), None)
     items = {
@@ -675,12 +684,20 @@ def from_rows(rows, *, expected_role, method="document", kind=None):
         items.pop("supplier")
     if items["customer"] is None:
         items.pop("customer")
-    anchor_meta = {
+    if any(re.match(r"^(?:facture d avoir|avoir|note de credit|credit note)\b", normalize(text)) for text in texts[:12]):
+        items["type"] = "credit_note"
+        for text in texts:
+            if re.search(r"facture (?:d origine|initiale)|reference origine|original invoice", normalize(text)):
+                match = re.search(r"\b[A-Z]{1,8}-\d{2,4}-[A-Z0-9-]+\b", text)
+                if match and match[0] != reference:
+                    items["origin_reference"] = match[0]
+                    break
+    anchor_meta = ({"path":rows[0]["path"],"method":"xlsx"} if rows and rows[0].get("path") else {
         "page": rows[0].get("page") if rows else 1,
         "box": (0, 0, 1, 1),
         "confidence": None,
         "method": method,
-    }
+    })
     for field in ("reference", "issued_on", "currency"):
         anchors[f"/{field}"] = dict(anchor_meta)
     return _finish(items, anchors, lines, totals, rows, method, None)
@@ -772,6 +789,12 @@ def from_json(body, *, expected_role=None, **scope):
         "issued_on": str(issued),
         "currency": TND,
     }
+    doc_type = normalize(raw.get("type_document") or raw.get("type") or "")
+    if doc_type in ("avoir", "credit note", "creditnote", "note de credit"):
+        items["type"] = "credit_note"
+        origin = raw.get("facture_origine") or raw.get("origin_reference")
+        if isinstance(origin, str) and origin.strip():
+            items["origin_reference"] = origin
     supplier_party = _party(supplier, fiscal, address, bank)
     customer_party = _party(customer)
     if supplier_party is not None:
@@ -897,8 +920,9 @@ def from_xlsx(body, *, expected_role=None, **scope):
     rows = []
     try:
         for sheet in workbook.worksheets:
-            for y, row in enumerate(sheet.iter_rows(values_only=True), 1):
-                for x, value in enumerate(row, 1):
+            for y, row in enumerate(sheet.iter_rows(max_row=min(sheet.max_row or 2000,2000),max_col=min(sheet.max_column or 40,40)), 1):
+                for x, cell in enumerate(row, 1):
+                    value=cell.value
                     if value is None:
                         continue
                     text = value
@@ -906,12 +930,16 @@ def from_xlsx(body, *, expected_role=None, **scope):
                         text = f"{int(value)}"
                     elif not isinstance(value, str):
                         text = f"{value}"
+                    if isinstance(value,(float,int)) and "%" in cell.number_format:
+                        text=amount_text(Decimal(str(value))*100)+"%"
+                    if isinstance(value,date):
+                        text=value.strftime("%Y-%m-%d")
                     rows.append({
                         "text": str(text)[:1024],
                         "page": 1,
                         "method": "xlsx",
                         "confidence": None,
-                        "box": (x, y, x, y),
+                        "path":f"/sheets/{sheet.title}/R{y}C{x}",
                     })
     finally:
         workbook.close()

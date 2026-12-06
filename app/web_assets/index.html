@@ -205,6 +205,7 @@
         </div>
         <button>Importer les factures</button>
       </form></details>
+      <details id="referenceHistoryPanel"><summary>Historique de référence (facultatif)</summary><p id="referenceHistoryStatus" class="muted"></p><form id="referenceHistoryForm"><label>Importer un historique JSON de cette société<input type="file" name="file" accept=".json" required></label><button type="submit">Valider l’historique</button></form></details>
       <ul id="uploadResults" class="file-queue" aria-live="polite"></ul>
       <details id="documentList" tabindex="-1" hidden>
         <summary>Factures du dossier</summary>
@@ -306,6 +307,7 @@
     <section id="privacyPanel" data-view="privacy" tabindex="-1" hidden>
       <h2>Confirmer les données protégées</h2><p class="simple-only muted">Les pièces originales et les coordonnées bancaires ne sont pas transmises au modèle.</p>
       <p id="privacyStatus"></p>
+      <div id="privacyComparison" class="privacy-comparison"></div>
       <div class="privacy-layout"><div><h3>Données préparées</h3><dl id="protectedSummary"></dl></div><details><summary>Factures du dossier</summary><div id="privateSummary"></div></details></div>
       <p>Vérifiez les montants et références pseudonymisées qui serviront à l’analyse.</p>
       <details><summary>Voir toutes les données préparées</summary><pre id="privacyBody" tabindex="0"></pre></details>
@@ -357,6 +359,7 @@
       <aside class="simple-only live-panel" id="livePanel" aria-label="Activité de l’agent">
         <div class="live-heading"><span class="live-dot" aria-hidden="true"></span><h2>Activité de l’agent</h2><button id="liveToggle" class="quiet" type="button" aria-expanded="true" aria-controls="liveEvents">Réduire</button></div>
         <p id="liveState" class="muted" role="status">Prêt pour une mission</p>
+        <details id="livePlan" hidden><summary>Plan de mission</summary><p id="livePlanIntent" class="muted"></p><ol id="livePlanSteps" aria-label="Étapes de la mission"></ol></details>
         <ol id="liveEvents" class="live-events" tabindex="0" aria-label="Opérations enregistrées"></ol>
         <p class="live-note">Les outils et décisions apparaîtront ici, au fil de la mission.</p>
       </aside>

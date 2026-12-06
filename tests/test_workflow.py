@@ -736,3 +736,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(report["dispositions"])
         self.assertTrue(all(row["decision"]=="dismiss" for row in report["dispositions"]))
         self.workflow.complete_fraud_review(self.reviewer,self.case,expected_version=version)
+
+    def test_reference_history_import_is_scoped_and_used(self):
+        history = {"schema":"comptaflow-reference-v1","records":[],
+                   "policy":{"review_threshold":"10000","approved_suppliers":["Synthetic Paper Supplier"]}}
+        body = json.dumps(history).encode()
+        result = self.workflow.import_reference_history(self.reviewer,self.case,expected_version=1,body=body)
+        self.assertEqual(result["count"],0)
+        self.assertEqual(self.workflow.snapshot(self.reviewer,self.case)["reference_history"]["digest"],__import__("hashlib").sha256(body).hexdigest())
+        with self.assertRaises(AccessDenied):
+            self.workflow.import_reference_history(self.other,self.case,expected_version=result["version"],body=body)
+        with self.assertRaises(ValueError):
+            self.workflow.import_reference_history(self.reviewer,self.case,expected_version=result["version"],body=b'{}')

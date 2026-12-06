@@ -167,3 +167,16 @@ and [Groq structured outputs](https://console.groq.com/docs/structured-outputs).
 - Use the repository's `demo-tnd-v1` accounting policy and ledger oracle for
   the demo. Use an accountant-reviewed chart mapping before making NC 01
   compliance claims or applying the policy to real books.
+
+## Reference history (optional)
+
+Import a fictitious, accountant-approved reference JSON in the document workspace before HV1 completion. The file is stored encrypted for that mission, never sent to the model. The supported explicit schema is:
+
+```json
+{"schema":"comptaflow-reference-v1","records":[
+  {"reference":"HIST-001","issued_on":"2026-01-01","direction":"purchase","gross":"119.000",
+   "supplier":{"name":"Synthetic Paper Supplier","fiscal_id":"SYNTHETIC-ID","bank_account":"SYNTHETIC-RIB"}}
+],"policy":{"review_threshold":"10000","threshold_margin_pct":"5","approved_suppliers":["Synthetic Paper Supplier"],"related_parties":["Synthetic Related Customer"]}}
+```
+
+These values are examples, not Tunisia-wide legal thresholds. Omit policy fields when no verified reference exists. Only provide an approved-supplier register when it is intended to be complete. Other schemas are rejected rather than guessed. The original official `historique_reference.json` must be mapped to this contract after inspecting its actual structure. The engine does not infer a fictitious sale from a related party or invoice alone.
