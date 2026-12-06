@@ -360,3 +360,86 @@ body.simple-mode .live-events details small { margin-top:2px; }
  body.simple-mode #createHeading { font-size:1.55rem; }
  body.simple-mode .mission-progress>div { font-size:.72rem; flex:1 1 90px; }
 }
+
+/* Mission canvas: one composer, one context line, one activity rail. */
+.mission-composer,.mission-footer,.format-line {display:contents;}
+body.simple-mode {background:#f8f9f6;color:#182b24;}
+body.simple-mode .surface {max-width:1320px;grid-template-columns:minmax(0,1fr) 290px;gap:36px;padding:0 44px 40px;}
+body.simple-mode .topbar {margin:0 -44px;padding:14px 44px;min-height:68px;background:#f8f9f6;border-color:#e3e8e0;gap:12px;}
+body.simple-mode .topbar .crumb:has(#topContext:empty) {display:none;}
+body.simple-mode .mission-brand {margin-right:auto;}
+body.simple-mode .topbar #newCase {background:transparent;color:#174b37;border-color:#d2ded3;font-weight:600;}
+body.simple-mode .topbar #newCase:hover {background:#eaf1e9;}
+body.simple-mode .topbar #modeBadge {font-size:.76rem;background:transparent;color:#4c6856;}
+body.simple-mode .mission-menu {position:relative;font-size:.8rem;}
+body.simple-mode .mission-menu summary {list-style:none;padding:8px 10px;border:1px solid #d2ded3;border-radius:8px;}
+body.simple-mode .mission-menu[open] .mission-menu-items {position:absolute;right:0;top:100%;background:white;border:1px solid #d2ded3;border-radius:9px;padding:10px;min-width:160px;display:grid;gap:6px;z-index:5;box-shadow:0 8px 24px #102f2810;}
+body.simple-mode #composer {background:transparent;border:0;box-shadow:none;padding:20px 0 0;max-width:760px;margin:0 auto;width:100%;}
+body.simple-mode #createHeading {font-size:clamp(1.85rem,3.4vw,2.65rem);font-weight:680;letter-spacing:-.052em;line-height:1.12;margin-bottom:10px;}
+body.simple-mode #composer>p {font-size:1rem;color:#586d61;max-width:53ch;margin-bottom:15px;}
+body.simple-mode #companyOptions {margin:0 0 12px;}
+body.simple-mode #companyOptions:not([open]) {margin:0 0 6px;}
+body.simple-mode #companyOptions summary {font-size:.8rem;font-weight:500;}
+body.simple-mode #create {gap:0;}
+body.simple-mode #create>.mission-context {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px;}
+body.simple-mode #create>.mission-context label {font-size:.78rem;color:#4e6256;font-weight:500;}
+body.simple-mode #create>.mission-context select,body.simple-mode #create>.mission-context input {background:#fff;border-color:#d6e0d6;height:42px;}
+body.simple-mode .mission-composer {background:#fff;border:1px solid #d9e3d8;border-radius:16px;padding:18px;box-shadow:0 5px 24px #102f2805;display:grid;gap:12px;min-width:0;}
+body.simple-mode .mission-composer>fieldset {border:0;padding:0;margin:0;min-width:0;}
+body.simple-mode .mission-composer legend {font-size:.84rem;font-weight:650;margin-bottom:10px;}
+body.simple-mode .mission-composer fieldset>.columns {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+body.simple-mode .mission-folder {min-height:108px;padding:10px;background:#f7faf6;border:1px dashed #b4c5b6;border-radius:10px;}
+body.simple-mode .mission-folder[data-selected=true] {border-style:solid;border-color:#7aab8a;background:#edf6ed;}
+body.simple-mode .folder-symbol.simple-only:not([hidden]):not(.off-view) {width:33px;height:33px;border-radius:9px;background:#e5efe3;}
+body.simple-mode .mission-folder small {margin-top:2px;font-size:.8rem;}
+body.simple-mode .mission-composer .format-line {display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-top:9px;font-size:.75rem;}
+body.simple-mode .format-line .help {margin:0;}
+body.simple-mode #fileMode {border:0;background:transparent;min-height:26px;padding:0;font-size:.75rem;font-weight:500;}
+body.simple-mode .mission-instruction {font-size:.85rem;gap:8px;}
+body.simple-mode .mission-instruction textarea {font-size:1rem;min-height:88px;line-height:1.55;border:1px solid #dae3d9;border-radius:10px;background:#fff;padding:13px;}
+body.simple-mode .mission-instruction small {font-size:.72rem;}
+body.simple-mode .mission-footer {display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-top:10px;border-top:1px solid #e8ede5;}
+body.simple-mode .mission-footer>details {font-size:.79rem;flex:1 1 140px;}
+body.simple-mode .mission-footer>details summary {font-weight:500;color:#52695a;}
+body.simple-mode #createCase {width:auto;min-width:180px;min-height:46px;padding:10px 22px;}
+body.simple-mode #composer>p.mission-footnote {font-size:.76rem;color:#607467;margin:12px 0 0;text-align:center;max-width:none;}
+body.simple-mode .live-panel:not([hidden]) {border:0;border-left:1px solid #dfe7dc;border-radius:0;background:transparent;box-shadow:none;padding:8px 0 0 20px;top:100px;max-height:calc(100vh - 120px);}
+body.simple-mode .live-heading h2 {font-size:.93rem;font-weight:650;}
+body.simple-mode #liveState {font-size:.8rem;padding:8px 0 12px;}
+body.simple-mode .live-events {min-height:130px;max-height:62vh;}
+body.simple-mode .live-events:empty::before {content:'L’activité s’affichera dès le lancement.';text-align:left;padding:26px 8px;color:#596e61;}
+body.simple-mode .live-note {font-size:.73rem;line-height:1.5;}
+body.simple-mode .mission-progress {gap:12px;padding:8px 0 14px!important;}
+body.simple-mode .mission-progress>div {flex:1;gap:7px;font-size:.8rem;}
+body.simple-mode main>section:not(#composer) {padding:24px;background:#fff;border-radius:13px;}
+body.simple-mode main>section:not(#composer)>h1,body.simple-mode main>section:not(#composer)>h2 {font-size:1.65rem;letter-spacing:-.035em;}
+body.simple-mode .review-intake {margin:14px 0;border-top:1px solid #e4eae1;padding-top:10px;}
+body.simple-mode .review-intake summary {font-weight:500;font-size:.84rem;}
+body:not(.simple-mode) .review-intake>summary {display:none;}
+body.simple-mode #documentList {margin-top:12px;}
+body.simple-mode #documentList>.filters,body.simple-mode #fraudPanel>.filters {grid-template-columns:minmax(0,1fr) minmax(110px,160px);gap:10px;margin-bottom:12px;font-size:.8rem;}
+body.simple-mode #invoices table {min-width:36rem;}
+body.simple-mode #invoices td:first-child {min-width:8rem;}
+body.simple-mode #invoices th,body.simple-mode #invoices td {padding:12px 10px;font-size:.8rem;}
+body.simple-mode #invoices td:nth-child(3),body.simple-mode #invoices td:nth-child(4),body.simple-mode #invoices td:nth-child(5) {white-space:nowrap;}
+body.simple-mode #invoices .quiet {padding:0;border:0;min-height:28px;background:transparent;text-decoration:underline;text-underline-offset:3px;}
+body.simple-mode .invoice-summary small {display:block;font-size:.73rem;}
+body.simple-mode .invoice-state {font-weight:550;}
+body.simple-mode .invoice[data-verified=true] .invoice-state {color:#19614d;}
+body.simple-mode #fraudMetrics,body.simple-mode #reportMetrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border-block:1px solid #e1e7e1;padding:8px 0;}
+body.simple-mode #fraudMetrics .metric,body.simple-mode #reportMetrics .metric {background:transparent;border:0;border-radius:0;min-height:0;padding:10px;}
+body.simple-mode #reportMetrics .metric b {font-size:1.15rem;white-space:normal;overflow-wrap:anywhere;}
+body.simple-mode #reportMetrics .metric span,body.simple-mode #fraudMetrics .metric span {font-size:.77rem;}
+body.simple-mode #fraudPanel .finding {border:0;border-top:1px solid #dfe7df;border-radius:0;padding:16px 0;}
+body.simple-mode #reviewPanel .comparison {grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;}
+body.simple-mode #reviewPanel .split-control {display:none;}
+body.simple-mode #reviewPanel .comparison>div:first-child {position:static;}
+body.simple-mode #reviewPanel .source-tools label {font-size:.75rem;flex:1 1 5rem;}
+body.simple-mode #reviewPanel .source-tools select {font-size:.76rem;}
+body.simple-mode #reviewPanel #invoiceFields dl>div {grid-template-columns:minmax(0,1fr) minmax(0,1fr);}
+body.simple-mode #reviewPanel>.actions {position:sticky;bottom:0;background:white;border-top:1px solid #dfe7df;z-index:1;}
+body.simple-mode #reviewPanel>.actions button {font-size:.8rem;}
+body.simple-mode #workbookPanel .sheet-tabs button {font-size:.78rem;}
+@media(max-width:1050px){body.simple-mode .surface{gap:24px;padding-inline:24px;grid-template-columns:minmax(0,1fr) 250px;}body.simple-mode .topbar{margin-inline:-24px;padding-inline:24px;}}
+@media(max-width:950px){body.simple-mode .surface{grid-template-columns:minmax(0,1fr);max-width:760px;gap:12px;padding:0 20px 30px;}body.simple-mode .topbar{margin:0 -20px;padding:10px 20px;}body.simple-mode .live-panel:not([hidden]){grid-row:2;border:1px solid #dfe7dc;border-radius:10px;padding:10px 14px;max-height:290px;position:static;}body.simple-mode #composer{padding-top:16px;}body.simple-mode .live-events{min-height:45px;max-height:180px;}body.simple-mode main{grid-row:3;}body.simple-mode #reviewPanel .comparison{grid-template-columns:minmax(0,1fr);}}
+@media(max-width:560px){body.simple-mode .surface{padding-inline:14px;}body.simple-mode .topbar{margin-inline:-14px;padding-inline:14px;gap:6px;min-height:50px;}body.simple-mode .topbar .mission-brand{font-size:1rem;}body.simple-mode .topbar #modeBadge,body.simple-mode .topbar #newCase{display:none;}body.simple-mode .topbar #missionHistory{font-size:.75rem;padding:5px;}body.simple-mode .mission-menu summary{padding:5px 7px;}body.simple-mode #composer{padding-top:6px;}body.simple-mode #createHeading{font-size:1.7rem;}body.simple-mode #composer>p{font-size:.85rem;line-height:1.45;margin-bottom:10px;}body.simple-mode #create>.mission-context{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:8px;margin-bottom:12px;}body.simple-mode #create>.mission-context label{font-size:.71rem;}body.simple-mode #create>.mission-context input,body.simple-mode #create>.mission-context select{font-size:.77rem;padding:6px;min-height:38px;height:38px;}body.simple-mode .mission-composer{padding:12px;gap:10px;}body.simple-mode .mission-folder{min-height:94px;padding:7px 4px;}body.simple-mode .folder-subtitle{display:none;}body.simple-mode .mission-folder small{font-size:.72rem;}body.simple-mode .mission-instruction textarea{font-size:.92rem;min-height:92px;}body.simple-mode .mission-footer>details{flex-basis:100%;}body.simple-mode .mission-footer{gap:7px;padding-top:8px;}body.simple-mode #createCase{width:100%;min-height:43px;}body.simple-mode #composer>p.mission-footnote{display:none!important;}body.simple-mode main>section:not(#composer){padding:16px;}body.simple-mode #reportMetrics,body.simple-mode #fraudMetrics{grid-template-columns:repeat(2,minmax(0,1fr));}body.simple-mode .mission-progress>div{font-size:.7rem;flex:1 1 80px;}body.simple-mode #documentList>.filters,body.simple-mode #fraudPanel>.filters{grid-template-columns:1fr;}body.simple-mode .live-panel:not([hidden]){padding:8px 12px;}body.simple-mode #liveState{padding:5px 0 0;}}

@@ -42,8 +42,11 @@
         <p id="modeBadge" class="pill">Analyse locale</p>
         <button id="newCase" type="button">Nouvelle mission</button>
         <button id="missionHistory" class="quiet simple-only" type="button">Mes missions</button>
-        <a class="simple-only advanced-link" href="/?advanced=1">Espace avancé</a>
-        <button id="missionLogout" class="quiet simple-only" type="button">Déconnexion</button>
+        <details class="simple-only mission-menu" id="missionMenu"><summary>Compte</summary><div class="mission-menu-items">
+          <button id="menuNewCase" class="quiet" type="button">Nouvelle mission</button>
+          <a class="advanced-link" href="/?advanced=1">Espace avancé</a>
+          <button id="missionLogout" class="quiet simple-only" type="button">Déconnexion</button>
+        </div></details>
       </header>
       <main id="main" tabindex="-1">
         <div class="simple-only mission-progress" id="missionProgress" aria-label="Avancement de la mission" hidden>
@@ -75,8 +78,8 @@
           <details><summary>Sociétés gérées</summary><div id="companies"></div><button id="addCompany" class="quiet" type="button">Ajouter une société</button></details>
         </section>
     <section id="composer" data-view="create" aria-labelledby="createHeading" hidden>
-      <h2 id="createHeading" tabindex="-1">Nouvelle mission comptable</h2>
-      <p class="simple-only muted">Confiez vos factures à l’agent. Vous gardez le contrôle des décisions.</p>
+      <h2 id="createHeading" tabindex="-1">Que souhaitez-vous analyser ?</h2>
+      <p class="simple-only muted">Importez vos factures et décrivez votre mission. L’agent prépare le travail, vous prenez les décisions.</p>
       <details id="companyOptions">
         <summary>Ajouter une société</summary>
         <form id="companyForm">
@@ -86,23 +89,24 @@
       </details>
       <form id="create" class="stack">
         <p id="companyHelp" class="help"></p>
-        <div class="columns">
+        <div class="columns mission-context">
           <label>Société <select id="companyList" name="company_id" required></select></label>
           <label>Période des factures
             <input name="period" type="month" aria-describedby="periodHelp" required>
             <small id="periodHelp">Mois de comptabilisation</small>
           </label>
         </div>
+        <div class="mission-composer">
         <fieldset>
           <legend>Vos documents</legend>
           <div class="columns">
             <label class="mission-folder"><span class="folder-symbol simple-only" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.6"/></svg></span><span class="folder-title">Achats</span><span class="folder-subtitle">Factures reçues</span><input aria-label="Factures reçues · Achats" id="draftPurchase" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="purchaseCount" class="simple-only">Choisir le dossier Achats</small></label>
             <label class="mission-folder"><span class="folder-symbol simple-only" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.6"/></svg></span><span class="folder-title">Ventes</span><span class="folder-subtitle">Factures émises</span><input aria-label="Factures émises · Ventes" id="draftSale" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="saleCount" class="simple-only">Choisir le dossier Ventes</small></label>
           </div>
-          <p class="help">PDF, images, JSON, XML, Excel</p>
-          <button id="fileMode" class="quiet simple-only" type="button">Importer des fichiers séparés</button>
+          <div class="format-line"><p class="help">PDF, images, JSON, XML, Excel</p>
+          <button id="fileMode" class="quiet simple-only" type="button">Importer des fichiers séparés</button></div>
         </fieldset>
-        <div>
+        <div class="advanced-only">
           <p id="taskLabel">Que voulez-vous faire ?</p>
           <div class="choices advanced-only" role="group" aria-labelledby="taskLabel">
             <button id="taskReport" type="button" aria-pressed="true" data-task="Analyse les factures, détecte les opérations suspectes et prépare le classeur comptable.">Préparer un rapport Excel</button>
@@ -110,11 +114,11 @@
             <button id="taskFraud" type="button" aria-pressed="false" data-task="Recherche les doublons et les changements suspects de RIB.">Chercher des anomalies</button>
           </div>
         </div>
-        <label>Votre instruction
+        <label class="mission-instruction">Votre instruction
           <textarea name="request" rows="3" maxlength="512" aria-describedby="requestHelp" required>Analyse les factures, détecte les opérations suspectes et prépare le classeur comptable.</textarea>
           <small id="requestHelp">Décrivez simplement le résultat attendu.</small>
         </label>
-        <details>
+        <div class="mission-footer"><details>
           <summary>Options avancées</summary>
           <label class="inline"><input id="deterministicMode" type="checkbox"> Préparer le rapport sans assistant</label>
           <label>Où effectuer l’analyse du rapport ?
@@ -123,7 +127,8 @@
           </label>
         </details>
         <button id="createCase">Lancer l’agent</button>
-      </form>
+        </div></div>
+      </form><p class="simple-only mission-footnote">Vos documents restent dans votre espace local.</p>
     </section>
     <section id="casePanel" data-view="assistant" hidden>
       <div class="section-heading">
@@ -170,9 +175,9 @@
       </details>
     </section>
     <section id="documentsPage" data-view="documents" hidden>
-      <h1>Documents</h1><p class="simple-only muted">Validation 1 · Vérifiez les valeurs extraites à partir des pièces originales.</p><button id="extractedArtifact" class="quiet simple-only" type="button" hidden>Consulter le fichier commun</button><details id="extractedDetails" class="simple-only" hidden><summary>Fichier consolidé · extrait</summary><p id="extractedMeta"></p><pre id="extractedContent" tabindex="0"></pre><p class="help">Ce fichier local contient des données comptables sensibles.</p><button id="exportExtracted" class="quiet" type="button">Télécharger le JSON</button></details>
+      <h1><span class="simple-only">Vérifier les factures</span><span class="advanced-only">Documents</span></h1><p class="simple-only muted">Comparez les données extraites aux pièces originales avant de les confirmer.</p><button id="extractedArtifact" class="quiet simple-only" type="button" hidden>Consulter le fichier commun</button><details id="extractedDetails" class="simple-only" hidden><summary>Fichier consolidé · extrait</summary><p id="extractedMeta"></p><pre id="extractedContent" tabindex="0"></pre><p class="help">Ce fichier local contient des données comptables sensibles.</p><button id="exportExtracted" class="quiet" type="button">Télécharger le JSON</button></details>
       <p id="documentTip" class="help"></p>
-      <form id="upload" class="stack">
+      <details class="review-intake" id="reviewIntake" open><summary>Ajouter des pièces</summary><form id="upload" class="stack">
         <div class="columns">
           <label>Type de factures
             <select name="role" required><option value="">Choisissez un type</option><option value="purchase">Achats</option><option value="sale">Ventes</option></select>
@@ -184,7 +189,7 @@
           </label>
         </div>
         <button>Importer les factures</button>
-      </form>
+      </form></details>
       <ul id="uploadResults" class="file-queue" aria-live="polite"></ul>
       <details id="documentList" tabindex="-1" hidden>
         <summary>Factures du dossier</summary>
@@ -255,7 +260,7 @@
       </details>
     </section>
     <section id="fraudPanel" data-view="fraud" tabindex="-1" hidden>
-      <h2>Contrôle de fraude</h2><p class="simple-only muted">Validation 2 · Examinez les anomalies et décidez quelles factures retenir.</p><button id="fraudArtifact" class="quiet simple-only" type="button">Consulter le rapport commun</button><details id="fraudDetails" class="simple-only" hidden><summary>Rapport consolidé · anomalies</summary><pre id="fraudContent" tabindex="0"></pre><button id="exportFraud" class="quiet" type="button">Télécharger le JSON</button></details>
+      <h2>Examiner les anomalies</h2><p class="simple-only muted">Consultez les éléments signalés avant de décider quelles factures retenir.</p><button id="fraudArtifact" class="quiet simple-only" type="button">Consulter le rapport commun</button><details id="fraudDetails" class="simple-only" hidden><summary>Rapport consolidé · anomalies</summary><pre id="fraudContent" tabindex="0"></pre><button id="exportFraud" class="quiet" type="button">Télécharger le JSON</button></details>
       <div id="fraudMetrics" class="metrics"></div>
       <p id="historyStatus"></p>
       <div class="filters"><label>Règle <select id="fraudRule"></select></label>
@@ -302,7 +307,7 @@
       <h1>Rapports comptables</h1><div id="reportDirectoryList"></div>
     </section>
     <section id="workbookPanel" data-view="reports" tabindex="-1" hidden>
-      <h2>Rapport comptable</h2><p class="simple-only muted">Validation 3 · Vérifiez le classeur final, puis validez sa mise à disposition.</p>
+      <h2>Votre rapport comptable</h2><p class="simple-only muted">Consultez les résultats et le classeur avant de valider le téléchargement.</p>
       <p id="workbookSummary"></p>
       <details><summary>Empreinte du classeur</summary><p id="workbookDigest"></p></details>
       <div id="reportMetrics" class="metrics"></div>

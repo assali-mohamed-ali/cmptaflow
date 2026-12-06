@@ -404,6 +404,11 @@ async function main() {
     await simple.locator("#composer").waitFor();
     assert.equal(await simple.locator("#sidebar").isVisible(), false);
     assert.equal(await simple.locator("#livePanel").isVisible(), true);
+    for (const [width,height] of [[1440,900],[1024,768],[390,844]]) {
+      await simple.setViewportSize({width,height});
+      assert.ok(await simple.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Mission workspace overflows");
+    }
+    await simple.setViewportSize({width:1440,height:900});
     const purchaseDir = path.join(process.env.DEMO_SCRATCH, "Achats");
     const saleDir = path.join(process.env.DEMO_SCRATCH, "Ventes");
     fs.mkdirSync(purchaseDir, {recursive:true});

@@ -63,6 +63,7 @@ function simpleStage(state) {
 function refreshSimpleShell() {
   if (!simpleMode) return;
   const inMission = selectedCase && activeView !== "create" && activeView !== "dossiers";
+  byId("missionMenu").open = false;
   byId("missionProgress").hidden = !inMission;
   const stage = simpleStage(inMission && selectedCase.state);
   Array.from(byId("missionProgress").children).forEach((node, index) => {
@@ -151,12 +152,14 @@ if (simpleMode) {
     input.setAttribute("webkitdirectory", "");
     input.addEventListener("change", () => {
       byId(count).textContent = input.files.length ? input.files.length + " fichier(s) sélectionné(s)" : "Choisir le dossier " + name;
+      input.closest(".mission-folder").dataset.selected = String(input.files.length > 0);
     });
   }
   byId("fileMode").addEventListener("click", () => {
     const directory = byId("draftPurchase").hasAttribute("webkitdirectory");
     for (const id of ["draftPurchase","draftSale"]) {
       byId(id).value = "";
+      byId(id).closest(".mission-folder").dataset.selected = "false";
       byId(id).toggleAttribute("webkitdirectory", !directory);
     }
     byId("purchaseCount").textContent = directory ? "Choisir les fichiers d’achats" : "Choisir le dossier Achats";
@@ -166,6 +169,7 @@ if (simpleMode) {
   setInterval(refreshLive, 1200);
 }
 byId("missionHistory").addEventListener("click", () => navigate("dossiers"));
+byId("menuNewCase").addEventListener("click", () => { byId("missionMenu").open = false; startComposer(); });
 byId("missionLogout").addEventListener("click", () => location.reload());
 byId("extractedArtifact").addEventListener("click", run(async () => {
   const id = selectedCase.id;
@@ -692,6 +696,9 @@ async function openCase(id) {
   byId("clarification").textContent = canUpload && remaining && item.plan?.missing_fields.length
     ? "Certaines valeurs extraites sont incertaines. Comparez-les à la pièce d’origine." : "";
   byId("upload").hidden = !canUpload;
+  byId("reviewIntake").hidden = !canUpload;
+  if (!simpleMode) byId("reviewIntake").open = true;
+  else if (previous?.id !== id || previous?.version !== item.version) byId("reviewIntake").open = !item.invoices.length || item.missing_roles.length > 0;
   byId("uploadResults").hidden = !canUpload;
   byId("documentList").hidden = !item.invoices.length;
   if (previous?.id !== id || previous.state !== item.state) {
@@ -754,7 +761,16 @@ function renderDocuments() {
     return;
   }
   const review = fraudReview?.id === selectedCase.id ? fraudReview.data : null;
-  const grid = table(["Fichier", "ID", "Description", "Référence", "Fournisseur", "Date", "HT", "TVA", "TTC", "État", "Alertes"], invoices.map((invoice) => [
+  const grid = simpleMode ? table(["Facture", "Description", "HT", "TVA", "TTC", "Vérification"], invoices.map(invoice => {
+    const summary = element("div", null, "invoice-summary");
+    summary.append(
+      control(invoice.filename || invoice.reference || "Ouvrir la facture", () => openInvoice(invoice.id)),
+      element("small", [invoice.reference, invoice.id.slice(0,8)].filter(Boolean).join(" · ")),
+      element("small", [invoice.direction === "purchase" ? "Achat" : "Vente", invoice.supplier, invoice.issued_on].filter(Boolean).join(" · "))
+    );
+    return [summary, invoice.description, money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
+      element("span", invoice.verified ? "Vérifiée" : "À vérifier", "invoice-state")];
+  })) : table(["Fichier", "ID", "Description", "Référence", "Fournisseur", "Date", "HT", "TVA", "TTC", "État", "Alertes"], invoices.map((invoice) => [
     control(invoice.filename || (invoice.verified ? "Consulter la facture" : "Vérifier la facture"), () => openInvoice(invoice.id)),
     invoice.id.slice(0, 8), invoice.description, invoice.reference, invoice.supplier, invoice.issued_on,
     money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
@@ -1475,9 +1491,17 @@ byId("create").addEventListener("submit", run(async (event) => {
   ];
   byId("draftPurchase").value = "";
   byId("draftSale").value = "";
+  for (const id of ["draftPurchase","draftSale"]) byId(id).closest(".mission-folder").dataset.selected = "false";
   byId("purchaseCount").textContent = "Choisir le dossier Achats";
   byId("saleCount").textContent = "Choisir le dossier Ventes";
-  if (uploads.length && await importFiles(selectedCase, uploads)) await refreshCases(item.id);
+  if (uploads.length) {
+    if (simpleMode) {
+      byId("reviewIntake").open = false;
+      byId("liveState").textContent = "Extraction des documents en cours";
+    }
+    if (await importFiles(selectedCase, uploads)) await refreshCases(item.id);
+    else if (simpleMode) byId("reviewIntake").open = true;
+  }
   byId("agentForm").elements.provider.value = byId("initialProvider").value;
   await coordinate({automatic: true});
 }));
