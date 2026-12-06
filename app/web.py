@@ -400,9 +400,14 @@ def main():
             workflow.profile(local_token)
         else:
             try:
-                local_token = workflow.local_expert_session()
+                local_token = workflow.local_expert_session(
+                    workspace=os.environ.get("COMPTAFLOW_LOCAL_WORKSPACE"),
+                    actor=os.environ.get("COMPTAFLOW_LOCAL_EXPERT"),
+                )
             except Conflict:
-                print("Multiple experts: automatic access disabled. Set COMPTAFLOW_LOCAL_EXPERT_TOKEN to the intended expert session.", flush=True)
+                print("Multiple experts: configure COMPTAFLOW_LOCAL_WORKSPACE and COMPTAFLOW_LOCAL_EXPERT, then restart. Automatic access disabled.", flush=True)
+            except (AccessDenied, ValueError) as error:
+                parser.error(str(error))
     with make_server("127.0.0.1", args.port, make_app(workflow, local_token=local_token), server_class=WorkspaceServer) as server:
         print(f"ComptaFlow workspace at http://127.0.0.1:{server.server_port}", flush=True)
         if args.pid_file:

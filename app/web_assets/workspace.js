@@ -1479,17 +1479,29 @@ function manualLogin() {
   byId("localBoot").hidden = true;
   byId("auth").hidden = false;
 }
+function bootFailure(message) {
+  token = "";
+  automaticSession = false;
+  byId("auth").hidden = true;
+  byId("workspace").hidden = true;
+  byId("localBoot").hidden = false;
+  byId("bootMessage").textContent = message;
+  byId("bootActions").hidden = false;
+}
 async function bootWorkspace() {
   if (new URLSearchParams(location.search).get("login") === "1") {
     manualLogin();
     return;
   }
+  byId("auth").hidden = true;
+  byId("bootActions").hidden = true;
+  byId("bootMessage").textContent = "Ouverture de ComptaFlow…";
   try {
     const result = await fetch("/api/local-session", {
       method: "POST", headers: {"X-ComptaFlow-Local": "1"}, cache: "no-store"
     });
     if (result.status === 404) {
-      manualLogin();
+      bootFailure("La session locale n’est pas configurée. Vérifiez la configuration du serveur.");
       return;
     }
     if (!result.ok) throw new Error("Session locale indisponible.");
@@ -1498,12 +1510,10 @@ async function bootWorkspace() {
     automaticSession = true;
     await openWorkspace();
   } catch (error) {
-    token = "";
-    automaticSession = false;
-    byId("localBoot").querySelector("p").textContent = "Impossible d’ouvrir la session locale. Vérifiez le serveur.";
-    byId("bootLogin").hidden = false;
+    bootFailure("Impossible d’ouvrir ComptaFlow. Vérifiez le serveur local.");
   }
 }
+byId("bootRetry").addEventListener("click", run(bootWorkspace));
 function changeSession() {
   token = "";
   location.assign(simpleMode ? "/?login=1" : "/?advanced=1&login=1");

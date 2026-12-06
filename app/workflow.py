@@ -209,11 +209,20 @@ class Workflow:
             db.execute("INSERT INTO expert_sessions VALUES (?, ?)", (_token_hash(token), expert["id"]))
         return token
 
-    def local_expert_session(self):
-        """Issue a session for the sole expert of a trusted single-user local installation."""
+    def local_expert_session(self, *, workspace=None, actor=None):
+        """Issue a session for a trusted local installation's explicitly selected or sole expert."""
+        if (workspace is None) != (actor is None):
+            raise ValueError("Specify both the local workspace and expert")
         token = secrets.token_urlsafe(32)
         with self._transaction(write=True) as db:
-            experts = db.execute("SELECT id FROM experts LIMIT 2").fetchall()
+            if workspace is not None:
+                experts = db.execute(
+                    "SELECT id FROM experts WHERE workspace_id = ? AND actor = ?", (workspace, actor)
+                ).fetchall()
+                if len(experts) != 1:
+                    raise AccessDenied("The configured local expert does not exist")
+            else:
+                experts = db.execute("SELECT id FROM experts LIMIT 2").fetchall()
             if len(experts) > 1:
                 raise Conflict("Several experts exist. Configure the local expert explicitly or require a token.")
             if experts:

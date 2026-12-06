@@ -398,7 +398,15 @@ async function main() {
     }
     // Exercise the default single-workspace UI using actual directory inputs.
     const simple = await browser.newPage({viewport: {width: 1440, height: 900}});
+    // A disabled automatic session must not resurrect the old token screen.
+    await simple.route("**/api/local-session", route => route.fulfill({
+      status:404, contentType:"application/json", body:JSON.stringify({error:"disabled"})
+    }));
     await simple.goto(process.env.DEMO_URL);
+    await simple.locator("#bootActions").waitFor();
+    assert.equal(await simple.locator("#auth").isVisible(), false);
+    await simple.unroute("**/api/local-session");
+    await simple.locator("#bootRetry").click();
     await simple.locator("#composer").waitFor();
     assert.equal(await simple.locator("#auth").isVisible(), false);
     assert.equal(await simple.locator("#localBoot").isVisible(), false);

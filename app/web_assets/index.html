@@ -9,21 +9,28 @@
 </head>
 <body>
   <a class="skip" href="#main">Aller au contenu</a>
-  <section id="localBoot" class="local-boot" role="status"><span class="mission-mark">CF</span><p>Ouverture de ComptaFlow…</p><a id="bootLogin" href="/?login=1" hidden>Ouvrir une session manuellement</a></section>
-  <section id="auth" class="auth" hidden>
-    <div class="auth-brand">
-      <span class="brand-mark" aria-hidden="true">CF</span>
-      <h1>ComptaFlow</h1>
-      <p>L’IA prépare. Le code vérifie.<br>L’expert-comptable décide.</p>
+  <section id="localBoot" class="local-boot">
+    <span class="mission-mark" aria-hidden="true">CF</span>
+    <p id="bootMessage" role="status">Ouverture de ComptaFlow…</p>
+    <div id="bootActions" hidden>
+      <button id="bootRetry" type="button">Réessayer</button>
+      <details><summary>Configuration locale</summary>
+        <p>Si plusieurs experts existent, configurez le compte local dans le serveur, puis redémarrez ComptaFlow. Aucun jeton n’est nécessaire dans le parcours normal.</p>
+        <p>Variables : COMPTAFLOW_LOCAL_WORKSPACE et COMPTAFLOW_LOCAL_EXPERT.</p>
+        <a id="bootLogin" href="/?login=1">Accès manuel (mode avancé)</a>
+      </details>
     </div>
+  </section>
+  <section id="auth" class="manual-session" hidden>
     <form id="login" class="stack">
-      <h2>Connexion à l’espace comptable</h2>
+      <a href="/" class="manual-return">← Retour à ComptaFlow</a>
+      <h2>Accès manuel</h2>
       <label id="loginField">Jeton d’accès expert
         <input id="token" type="password" autocomplete="off" aria-describedby="tokenHelp" required>
         <small id="tokenHelp">Collez le jeton fourni lors de la création de votre compte.</small>
       </label>
       <label class="inline"><input id="showToken" type="checkbox"> Afficher le jeton</label>
-      <button id="signIn">Ouvrir l’espace</button>
+      <button id="signIn" type="submit">Ouvrir l’espace</button>
     </form>
   </section>
   <div id="workspace" class="shell" hidden>

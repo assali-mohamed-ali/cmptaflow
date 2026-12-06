@@ -565,6 +565,12 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn("token", payload)
         with self.assertRaises(Conflict):
             self.workflow.local_expert_session()
+        selected = self.workflow.local_expert_session(workspace="demo", actor="accountant")
+        self.assertEqual(self.workflow.profile(selected), self.workflow.profile(self.reviewer))
+        with self.assertRaises(AccessDenied):
+            self.workflow.local_expert_session(workspace="demo", actor="missing")
+        with self.assertRaises(ValueError):
+            self.workflow.local_expert_session(workspace="demo")
 
     def test_local_session_fresh_and_existing_single_expert(self):
         with TemporaryDirectory() as directory:

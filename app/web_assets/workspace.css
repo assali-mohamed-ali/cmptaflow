@@ -481,3 +481,11 @@ body.simple-mode .workbook-table td,body.simple-mode .workbook-table th {padding
 .invoice-select-cell>div {min-width:0;}
 #queueHint {font-size:.83rem;}
 @media(max-width:560px){.invoice-selection {gap:6px;}.invoice-selection button {font-size:.75rem;padding:6px 8px;}.invoice-selection #selectionCount {flex:0 0 auto;}}
+
+/* No full-page access-code gate in the local workflow. Explicit manual access only. */
+.manual-session { min-height:100vh; display:grid; place-items:center; padding:24px; background:#f8f9f6; }
+.manual-session #login { margin:0; padding:24px; width:min(100%,420px); border:1px solid #d9e3d8; border-radius:12px; background:white; }
+.manual-session .manual-return { font-size:.85rem; text-decoration:none; }
+.local-boot #bootActions { max-width:30rem; font-size:.86rem; }
+.local-boot #bootActions details { margin-top:16px; }
+.local-boot #bootActions p { overflow-wrap:anywhere; margin:8px 0; }
