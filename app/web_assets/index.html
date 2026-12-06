@@ -184,7 +184,14 @@
     </section>
     <section id="documentsPage" data-view="documents" hidden>
       <h1><span class="simple-only">Vérifier les factures</span><span class="advanced-only">Documents</span></h1><p class="simple-only muted">Comparez les données extraites aux pièces originales avant de les confirmer.</p><button id="extractedArtifact" class="quiet simple-only" type="button" hidden>Consulter le fichier commun</button><details id="extractedDetails" class="simple-only" hidden><summary>Fichier consolidé · extrait</summary><p id="extractedMeta"></p><pre id="extractedContent" tabindex="0"></pre><p class="help">Ce fichier local contient des données comptables sensibles.</p><button id="exportExtracted" class="quiet" type="button">Télécharger le JSON</button></details>
-      <p id="documentTip" class="help"></p><button id="resumeFromDocuments" class="simple-only quiet" type="button" hidden>Reprendre la mission →</button>
+      <p id="documentTip" class="help"></p>
+      <section id="extractionSummary" class="extraction-summary" hidden aria-labelledby="extractionHeading">
+        <h2 id="extractionHeading">Bilan de l’extraction</h2>
+        <p id="extractionCounts" role="status"></p>
+        <div id="extractionIssues"></div>
+        <p id="verificationHint" class="muted"></p>
+        <button id="startVerification" type="button" hidden>Commencer la vérification</button>
+      </section><button id="resumeFromDocuments" class="simple-only quiet" type="button" hidden>Reprendre la mission →</button>
       <details class="review-intake" id="reviewIntake" open><summary>Ajouter des pièces</summary><form id="upload" class="stack">
         <div class="columns">
           <label>Type de factures
@@ -204,11 +211,6 @@
         <p id="invoiceCount" class="help"></p>
         <div class="filters"><label>Rechercher une facture <input id="documentSearch" type="search" placeholder="Référence, fichier ou fournisseur"></label>
           <label>Vérification <select id="documentStatus"><option value="">Toutes</option><option value="pending">À vérifier</option><option value="verified">Vérifiées</option></select></label></div>
-        <div id="invoiceSelection" class="invoice-selection" hidden>
-          <button id="selectAllInvoices" class="quiet" type="button">Tout sélectionner (page)</button>
-          <span id="selectionCount" role="status" class="muted">0 sélectionnée</span>
-          <button id="validateSelected" type="button" disabled>Vérifier la sélection</button>
-        </div>
         <div id="invoices"></div><div id="invoicesPages" class="actions paginator"></div>
       </details>
     </section>

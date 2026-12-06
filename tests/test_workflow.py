@@ -620,3 +620,81 @@ class WorkflowTests(unittest.TestCase):
             self.workflow.invoice_page(self.other, self.case, invoice_id, 1, binding)
         self.approve(invoice_id)
         self.assertTrue(self.workflow.snapshot(self.reviewer, self.case)["invoices"][0]["verified"])
+
+    def test_intake_failure_persists_and_blocks_verification_until_excluded(self):
+        purchase, _ = self.attach()
+        version = self.workflow.snapshot(self.reviewer, self.case)["version"]
+        registered = self.workflow.register_intake(self.reviewer, self.case, expected_version=version,
+            files=[{"filename":"broken.png","role":"purchase","bytes":7}])
+        file_id = registered["ids"][0]
+        body, _, version = self.workflow.prepare_intake_source(self.reviewer, self.case, file_id,
+            expected_version=registered["version"], body=b"invalid")
+        self.assertEqual(body, b"invalid")
+        version = self.workflow.fail_intake(self.reviewer, self.case, file_id, expected_version=version,
+            reason="Format non reconnu")
+        restarted = Workflow(self.path, self.key)
+        self.assertEqual(restarted.snapshot(self.reviewer,self.case)["intake_files"][0]["reason"],"Format non reconnu")
+        self.assertEqual(restarted.intake_source(self.reviewer,self.case,file_id),b"invalid")
+        with self.assertRaises(AccessDenied):
+            restarted.intake_source(self.other,self.case,file_id)
+        with self.assertRaises(Conflict):
+            self.approve(purchase)
+        with self.assertRaises(Conflict):
+            restarted.complete_verification(self.reviewer,self.case,expected_version=version)
+        version = restarted.exclude_intake(self.reviewer,self.case,file_id,expected_version=version,reason="Pièce illisible")
+        self.assertEqual(restarted.snapshot(self.reviewer,self.case)["intake_files"][0]["status"],"excluded")
+        self.approve(purchase)
+
+    def test_registered_file_success_and_replacement_are_bound(self):
+        registered = self.workflow.register_intake(self.reviewer,self.case,expected_version=1,
+            files=[{"filename":"broken.json","role":"purchase","bytes":7}])
+        file_id = registered["ids"][0]
+        _, _, version = self.workflow.prepare_intake_source(self.reviewer,self.case,file_id,
+            expected_version=registered["version"],body=b"invalid")
+        version = self.workflow.fail_intake(self.reviewer,self.case,file_id,expected_version=version,reason="Invalid JSON")
+        _, _, version = self.workflow.prepare_intake_source(self.reviewer,self.case,file_id,
+            expected_version=version,body=PURCHASE,filename="corrected.json")
+        invoice = self.workflow.upload_document(self.reviewer,self.case,expected_version=version,
+            body=PURCHASE,role="purchase",kind="json",filename="corrected.json",intake_id=file_id)
+        snapshot = self.workflow.snapshot(self.reviewer,self.case)
+        self.assertEqual(snapshot["intake_files"][0]["status"],"extracted")
+        self.assertEqual(snapshot["intake_files"][0]["invoice_id"],invoice)
+        self.assertEqual(len(snapshot["invoices"]),1)
+
+    def test_tracked_intake_http_fail_retry_duplicate_and_scope(self):
+        app = make_app(self.workflow)
+        root = "/api/cases/" + self.case
+        def call(method, path, body=b"", token=None, **headers):
+            env = {"REQUEST_METHOD":method,"PATH_INFO":root+path,
+                   "HTTP_AUTHORIZATION":"Bearer "+(token or self.reviewer),
+                   "CONTENT_LENGTH":str(len(body)),"wsgi.input":BytesIO(body),**headers}
+            statuses = []
+            payload = b"".join(app(env,lambda status, response_headers: statuses.append(status)))
+            return statuses[0],payload
+        _, raw = call("POST","/intake/register",json.dumps({"expected_version":1,"files":[
+            {"filename":"broken.png","role":"purchase","bytes":7},
+            {"filename":"copy.json","role":"purchase","bytes":len(PURCHASE)}]}).encode())
+        registered = json.loads(raw)
+        first, second = registered["ids"]
+        status, raw = call("POST",f"/intake/{first}/retry",b"invalid",
+            HTTP_X_CASE_VERSION=str(registered["version"]),HTTP_X_AGENT_ROUTING="0")
+        self.assertEqual(status,"200 OK")
+        failed = json.loads(raw)
+        self.assertEqual(failed["status"],"failed")
+        self.assertIn("Format non reconnu",failed["reason"])
+        self.assertEqual(call("GET",f"/intake/{first}/source")[1],b"invalid")
+        self.assertEqual(call("GET",f"/intake/{first}/source",token=self.other)[0],"403 Forbidden")
+        status, raw = call("POST",f"/intake/{first}/retry",PURCHASE,
+            HTTP_X_CASE_VERSION=str(failed["version"]),HTTP_X_DOCUMENT_NAME="fixed.json",HTTP_X_AGENT_ROUTING="0")
+        self.assertEqual(status,"200 OK")
+        success = json.loads(raw)
+        self.assertEqual(success["status"],"extracted")
+        status, raw = call("POST",f"/intake/{second}/retry",PURCHASE,
+            HTTP_X_CASE_VERSION=str(success["version"]),HTTP_X_AGENT_ROUTING="0")
+        self.assertEqual(status,"200 OK")
+        duplicate = json.loads(raw)
+        self.assertEqual(duplicate["status"],"failed")
+        self.assertIn("identique",duplicate["reason"])
+        snapshot = self.workflow.snapshot(self.reviewer,self.case)
+        self.assertEqual([row["status"] for row in snapshot["intake_files"]],["extracted","failed"])
+        self.assertEqual(len(snapshot["invoices"]),1)

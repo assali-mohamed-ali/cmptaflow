@@ -96,7 +96,7 @@ async function main() {
     const upload = async (role, fixture, tool) => {
       await page.locator("#upload select").selectOption(role);
       await page.locator("#upload input[type=file]").setInputFiles(fixture);
-      const response = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/documents"));
+      const response = page.waitForResponse(r => r.request().method() === "POST" && /\/intake\/[^/]+\/retry$/.test(r.url()));
       await page.locator("#upload button").click();
       const result = await response;
       assert.equal(result.ok(), true, await page.locator("#uploadResults").textContent());
@@ -138,6 +138,13 @@ async function main() {
     await upload("purchase", [{name: "achat.pdf", mimeType: "application/pdf", buffer: fs.readFileSync(scanned)}, malformed, {name: "duplication.pdf", mimeType: "application/pdf", buffer: fs.readFileSync(path.resolve(process.env.DEMO_FIXTURES, "native-purchase.pdf"))}], "extract_pdf");
     await page.locator("#uploadResults li").nth(2).waitFor();
     assert.equal(await page.locator('#uploadResults li[data-tool="extract_pdf"]').count(), 2);
+    const bad = page.locator("#extractionIssues .extraction-issue[data-status=failed]");
+    await bad.waitFor();
+    assert.equal(await page.locator("#startVerification").isDisabled(), true);
+    await bad.locator("summary").click();
+    await bad.locator("input[required]").fill("Fichier de test illisible");
+    await bad.locator("button[type=submit]").click();
+    await page.locator("#extractionIssues [data-status=excluded]").waitFor();
     const inconsistent = JSON.parse(fs.readFileSync("fixtures/sale-invoice.json", "utf8"));
     inconsistent.reference = "DEMO-ECART-TVA";
     inconsistent.totals.vat = "39.000";
@@ -465,33 +472,40 @@ async function main() {
     fs.mkdirSync(saleDir, {recursive:true});
     fs.copyFileSync(path.resolve("fixtures/purchase-invoice.json"), path.join(purchaseDir,"achat.json"));
     fs.copyFileSync(path.resolve("fixtures/sale-invoice.json"), path.join(saleDir,"vente.json"));
+    fs.writeFileSync(path.join(saleDir,"illisible.pdf"),"invalid fixture");
     assert.equal(await simple.locator("#draftPurchase").getAttribute("webkitdirectory"), "");
     await simple.locator("#draftPurchase").setInputFiles(purchaseDir);
     await simple.locator("#draftSale").setInputFiles(saleDir);
-    await simple.locator("#purchaseCount").getByText("1 fichier(s) sélectionné(s)").waitFor();
+    await simple.locator("#purchaseCount").filter({hasText:"1 fichier(s) sélectionné(s)"}).waitFor();
     await simple.locator("#companyList").selectOption({index:1});
     await simple.locator("#create input[name=period]").fill("2026-12");
     await simple.locator("#create textarea").fill("Vérifie les informations de ces factures.");
     await simple.locator("#createCase").click();
     await simple.locator("#liveEvents").getByText("Parseur JSON", {exact:true}).first().waitFor({timeout:140000});
     await simple.locator("#invoices tbody tr").nth(1).waitFor({timeout:140000});
+    const failedFile = simple.locator("#extractionIssues [data-status=failed]");
+    await failedFile.waitFor();
+    assert.equal(await simple.locator("#startVerification").isDisabled(),true);
+    if(screenshots) await simple.screenshot({path:path.join(screenshots,"19-extraction-failure.png"),animations:"disabled"});
+    await failedFile.locator("summary").click();
+    await failedFile.locator("input[required]").fill("Pièce synthétique invalide");
+    await failedFile.locator("button[type=submit]").click();
+    await simple.locator("#extractionIssues [data-status=excluded]").waitFor();
+    await simple.locator("#startVerification:enabled").waitFor();
     await simple.locator("#extractedArtifact").click();
     await simple.locator("#extractedDetails").waitFor();
     const artifact = JSON.parse(await simple.locator("#extractedContent").textContent());
     assert.equal(artifact.invoices.length,2);
     assert.ok(artifact.invoices.every(row=>row.id && row.document_id));
     if (screenshots) await simple.screenshot({path:path.join(screenshots,"19-simple-mission.png"), animations:"disabled"});
-    // Selection cannot approve an invoice by itself; each source requires explicit confirmation.
-    await simple.locator("#selectAllInvoices").click();
-    assert.equal(await simple.locator(".invoice-validate:checked").count(), 2);
-    await simple.locator("#selectAllInvoices").click();
-    assert.equal(await simple.locator(".invoice-validate:checked").count(), 0);
-    await simple.locator("#selectAllInvoices").click();
+    // Guided review cannot approve an invoice by itself; each source requires explicit confirmation.
+    assert.equal(await simple.locator(".invoice-validate").count(), 0);
+    assert.equal(await simple.locator("#selectAllInvoices").count(), 0);
     const approvals = [];
     simple.on("request", request => {
       if (request.method() === "POST" && /\/invoices\/[^/]+\/approve$/.test(request.url())) approvals.push(request.url());
     });
-    await simple.locator("#validateSelected").click();
+    await simple.locator("#startVerification").click();
     await simple.locator("#reviewPanel").waitFor();
     assert.equal(approvals.length, 0);
     await simple.locator("#queueHint").filter({hasText:"2 facture(s)"}).waitFor();

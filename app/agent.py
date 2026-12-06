@@ -284,7 +284,9 @@ class Agent:
                 allowed = ("finish",)
             elif stage in ("intake", "review"):
                 ready = case["invoices"] and all(item["verified"] for item in case["invoices"])
-                if not case["invoices"] or case["missing_roles"]:
+                if any(row["status"] in ("pending", "failed") for row in case.get("intake_files", ())):
+                    allowed = ("request_documents",)
+                elif not case["invoices"] or case["missing_roles"]:
                     allowed = ("request_documents", "inspect_missing_fields")
                 elif ready:
                     allowed = ("complete_verification",)
