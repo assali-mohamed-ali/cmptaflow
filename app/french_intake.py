@@ -41,7 +41,7 @@ TOTAL_LABELS = (
     ("total tva", "vat"),
     ("montant tva", "vat"),
 )
-SUFFIX = re.compile(r"\b(SUARL|SARL|SASU|SAS|EURL|SNC|SA|SE|GMBH|LTD)\b")
+SUFFIX = re.compile(r"\b(SUARL|SARL|SASU|SAS|EURL|SNC|SA|SE|GMBH|LTD)\b",re.I)
 REFERENCE = re.compile(r"\bN[°ºo]\s*([A-Z]{1,4}[-/][0-9]{2,4}(?:[-/][A-Z0-9]+)*)")
 ISO_DATE = re.compile(r"\b(20[0-9]{2}-[0-9]{2}-[0-9]{2})\b")
 FISCAL_ID = re.compile(r"\b([0-9]{6,7}/[A-Z]/[A-Z]/[A-Z]/[0-9]{3})\b")
@@ -175,6 +175,10 @@ def _lookup_party(texts, markers):
         norm = normalize(text)
         for marker in markers:
             if norm == marker or norm.startswith(marker + " ") or (" " + marker + " ") in (" " + norm + " "):
+                if norm.startswith(marker + " ") and ":" in text:
+                    explicit=_company(text.split(":",1)[1])
+                    if explicit:
+                        return explicit,index
                 pieces = [part for part in re.split(r"\s{2,}|[|•]", text) if part.strip()]
                 for piece in reversed(pieces):
                     value = _company(piece)
@@ -614,12 +618,12 @@ def from_rows(rows, *, expected_role, method="document", kind=None):
             continue
         for part in _split_merged(text):
             if part:
-                cells.append((part, {
+                cells.append((part, ({"path":row["path"],"method":"xlsx"} if row.get("path") else {
                     "page": row.get("page"),
                     "box": row.get("box"),
                     "confidence": row.get("confidence"),
                     "method": row.get("method", method),
-                }))
+                })))
     header = _find_header(cells)
     if header is not None:
         header_start, header_end = header
@@ -663,7 +667,7 @@ def from_rows(rows, *, expected_role, method="document", kind=None):
             customer = second if not customer or customer == first or customer == supplier else customer
     supplier = supplier or merged_supplier
     customer = customer or merged_customer
-    if merged_customer and (not customer or customer == supplier or merged_customer in customer):
+    if merged_customer and (not customer or normalize(customer)==normalize(supplier or "") or normalize(merged_customer) in normalize(customer)):
         customer = merged_customer
     fiscal = [match[1] for text in texts for match in [FISCAL_ID.search(text)] if match]
     bank = next((match[0] for text in texts for match in [IBAN.search(text)] if match), None)
@@ -688,12 +692,12 @@ def from_rows(rows, *, expected_role, method="document", kind=None):
                 if match and match[0] != reference:
                     items["origin_reference"] = match[0]
                     break
-    anchor_meta = {
+    anchor_meta = ({"path":rows[0]["path"],"method":"xlsx"} if rows and rows[0].get("path") else {
         "page": rows[0].get("page") if rows else 1,
         "box": (0, 0, 1, 1),
         "confidence": None,
         "method": method,
-    }
+    })
     for field in ("reference", "issued_on", "currency"):
         anchors[f"/{field}"] = dict(anchor_meta)
     return _finish(items, anchors, lines, totals, rows, method, None)
@@ -916,8 +920,9 @@ def from_xlsx(body, *, expected_role=None, **scope):
     rows = []
     try:
         for sheet in workbook.worksheets:
-            for y, row in enumerate(sheet.iter_rows(values_only=True), 1):
-                for x, value in enumerate(row, 1):
+            for y, row in enumerate(sheet.iter_rows(max_row=min(sheet.max_row or 2000,2000),max_col=min(sheet.max_column or 40,40)), 1):
+                for x, cell in enumerate(row, 1):
+                    value=cell.value
                     if value is None:
                         continue
                     text = value
@@ -925,12 +930,16 @@ def from_xlsx(body, *, expected_role=None, **scope):
                         text = f"{int(value)}"
                     elif not isinstance(value, str):
                         text = f"{value}"
+                    if isinstance(value,(float,int)) and "%" in cell.number_format:
+                        text=amount_text(Decimal(str(value))*100)+"%"
+                    if isinstance(value,date):
+                        text=value.strftime("%Y-%m-%d")
                     rows.append({
                         "text": str(text)[:1024],
                         "page": 1,
                         "method": "xlsx",
                         "confidence": None,
-                        "box": (x, y, x, y),
+                        "path":f"/sheets/{sheet.title}/R{y}C{x}",
                     })
     finally:
         workbook.close()

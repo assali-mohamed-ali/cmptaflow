@@ -94,9 +94,14 @@ def _difference(rule, invoice, field, observed, expected):
     return None
 
 
+def posting_inputs_complete(invoice):
+    return bool(invoice.lines) and all(line.quantity is not None and line.unit_price is not None and
+        line.vat_rate is not None and Decimal(0)<=line.vat_rate<=Decimal(100) for line in invoice.lines)
+
+
 def _amount_findings(invoice):
     declared = invoice.declared
-    if not invoice.lines or any(line.quantity is None or line.unit_price is None or line.vat_rate is None for line in invoice.lines):
+    if not posting_inputs_complete(invoice):
         yield _finding(Rule.INCOMPLETE_DATA, (invoice,), "inputs", "Données des lignes ou taux manquants", "Contrôle non réalisable", blocks=False, risk="medium")
         return
     try:

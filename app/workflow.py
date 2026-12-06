@@ -604,6 +604,7 @@ class Workflow:
                     **self._document_details(db, case, document),
                     "verified": approvals.get((invoice.id, invoice.revision)) == digest,
                     "uncertain_fields": sum(e.status.value in ("missing", "uncertain") for e in invoice.evidence),
+                    "posting_inputs_complete": fraud.posting_inputs_complete(invoice),
                 })
             reference, _, reference_digest = self._reference_history(db,case)
             return {
@@ -1075,6 +1076,10 @@ class Workflow:
                 or any(recorded.get(finding.id) is fraud.Decision.EXCLUDE for finding in group)
             ):
                 raise Conflict("An inconsistent or excluded invoice cannot be approved")
+            if decision == "approve" and self._intent(db,case)=="accounting_report":
+                invoice=self._invoice(db,case,self._document(db,case_id,invoice_id))
+                if not fraud.posting_inputs_complete(invoice):
+                    raise Conflict("Les données comptables requises sont manquantes. Corrigez la pièce ou rejetez-la.")
             disposition = fraud.Decision.DISMISS if decision == "approve" else fraud.Decision.EXCLUDE
             # This is a machine-generated action label, not a fabricated expert justification.
             reason = "Décision explicite : facture approuvée" if decision == "approve" else "Décision explicite : facture rejetée"
@@ -1090,7 +1095,11 @@ class Workflow:
             session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("fraud_review",))
             findings, dispositions, _, _ = self._screening(db, case)
-            fraud.posting_exclusions(findings, dispositions)
+            exclusions=fraud.posting_exclusions(findings, dispositions)
+            if self._intent(db,case)=="accounting_report":
+                current,_=self._verified_records(db,case)
+                if any((record.invoice.id,record.invoice.revision) not in exclusions and not fraud.posting_inputs_complete(record.invoice) for record in current):
+                    raise Conflict("Les données nécessaires à la comptabilisation sont incomplètes. Corrigez les pièces concernées.")
             return self._change(db, case, session, "fraud_complete", "fraud.reviewed")
 
     def prepare_privacy(self, token, case_id, *, expected_version):
@@ -1149,7 +1158,15 @@ class Workflow:
             body = self._open(row["body"], case["client_id"], case_id, "privacy", row["version"])
             if _digest(body) != row["digest"]:
                 raise Conflict("Stored projection does not match its recorded digest")
-            return {"version": case["version"], "digest": row["digest"], "body": body.decode("ascii")}
+            mapping=privacy.decrypt_map(self.key,row["identity_map"],client_id=case["client_id"],case_id=case_id,revision=row["version"])
+            protected=json.loads(body)
+            sample=next((item for item in protected["invoices"] if item["category_code"]!="excluded"),None)
+            comparison=None
+            if sample:
+                entry=mapping.get(sample["token"])
+                if entry and entry["type"]=="invoice":
+                    comparison={"invoice_id":entry["value"],"token":sample["token"]}
+            return {"version": case["version"], "digest": row["digest"], "body": body.decode("ascii"),"local_comparison":comparison}
 
     def approve_privacy(self, token, case_id, *, expected_version, digest):
         with self._transaction(write=True) as db:

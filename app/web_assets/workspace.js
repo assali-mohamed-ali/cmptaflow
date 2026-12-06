@@ -87,7 +87,7 @@ function renderLivePlan(item) {
     ["Extraire les données",intakeBusy?"running":failed?"waiting":item.invoices.length?"done":"waiting",item.invoices.length+" facture(s) · "+failed+" fichier(s) non résolu(s)"],
     ["Vérifier les factures",post?"done":failed||intakeBusy?"pending":"waiting",verified+"/"+item.invoices.length+" confirmées"],
   ];
-  if(intent!=="invoice_review")steps.push(["Détecter les anomalies",screened?"done":post?"running":"pending",screened?(fraudReview?.data.findings.length??0)+" signalement(s)":"Contrôles locaux"],["Décider des anomalies",checked?"done":screened?"waiting":"pending",screened?(fraudReview?.data.dispositions.length??0)+" décision(s) enregistrée(s)":"Expert-comptable"]);
+  if(intent!=="invoice_review")steps.push(["Détecter les anomalies",screened?"done":post?"running":"pending",screened?(fraudReview?.id===item.id?fraudReview.data.findings.length+" signalement(s)":"Contrôles enregistrés"):"Contrôles locaux"],["Décider des anomalies",checked?"done":screened?"waiting":"pending",screened?(fraudReview?.id===item.id?fraudReview.data.dispositions.length+" décision(s) enregistrée(s)":"Décisions enregistrées selon l’état du dossier"):"Expert-comptable"]);
   if(intent==="accounting_report")steps.push(["Protéger les données",prepared?"done":checked?"running":"pending","Projection minimale locale"],["Autoriser l’analyse",authorized?"done":prepared?"waiting":"pending","Destination et requête exactes"],["Analyser et contrôler",validated?"done":state==="analysis_sending"?"running":["analysis_invalid","analysis_uncertain"].includes(state)?"error":"pending","Vérification comptable indépendante"],["Préparer le classeur",reportStates.has(state)?"done":validated?"running":"pending","Excel"],["Valider le rapport",state==="released"?"done":reportStates.has(state)?"waiting":"pending","Approbation humaine"]);
   byId("livePlanSteps").replaceChildren(...steps.map(([name,status,detail])=>{
     const row=element("li",null,"live-plan-step");
@@ -172,6 +172,8 @@ async function refreshLive() {
       list.firstElementChild.remove();
     }
     if (nearEnd) list.scrollTop = list.scrollHeight;
+    const progress=await api("/api/cases/"+id);
+    if(liveCase===id && progress.id===selectedCase?.id && progress.version>=selectedCase.version) renderLivePlan(progress);
   } catch {
     if (liveCase === id) byId("liveState").textContent = "Activité momentanément indisponible";
   } finally { liveBusy = false; }
@@ -1070,15 +1072,14 @@ function renderPrivacy(item, review) {
   const before=element("div",null,"privacy-side");
   const after=element("div",null,"privacy-side");
   before.append(element("h3","Sur cet ordinateur"),element("p","Originaux, noms, matricules et RIB conservés localement"));
-  const sample=item.invoices.find(invoice=>invoice.supplier||invoice.customer);
+  const sample=item.invoices.find(invoice=>invoice.id===review.local_comparison?.invoice_id);
   if(sample)before.append(element("p",sample.reference||sample.filename),element("p",sample.direction==="sale"?sample.customer:sample.supplier),element("p",money(sample.totals.gross)));
   after.append(element("h3","Projection protégée"),element("p","Identifiants pseudonymes, sens et montants nécessaires uniquement"));
-  // Show a real protected record independently. Never infer a token-to-name
-  // mapping by array position or expose the private mapping table.
-  const protectedSample=data.invoices.find(invoice=>invoice.category_code!=="excluded");
+  // Match the selected sample using the server-authenticated local comparison.
+  const protectedSample=data.invoices.find(invoice=>invoice.token===review.local_comparison?.token);
   if(protectedSample)after.append(element("p",protectedSample.token),element("p","Identités et RIB : retirés"),element("p",protectedSample.lines.length+" ligne(s) protégée(s)"));
   byId("privacyComparison").replaceChildren(before,after);
-  byId("privacyComparison").append(element("small","Exemples du dossier et de la projection ; la correspondance reste chiffrée localement. Aucun envoi à ce stade.","muted"));
+  byId("privacyComparison").append(element("small","Même facture avant et après protection. Correspondance conservée localement ; aucun envoi à ce stade.","muted"));
 }
 
 const amounts = {net: "Montant HT", vat: "TVA", gross: "Montant TTC"};
@@ -1532,7 +1533,8 @@ function renderFraud() {
     }
     if (!pending) continue;
     const actions = element("div", null, "fraud-decision-actions");
-    const blocked = rejected || group.some(finding => finding.blocks_posting);
+    const incomplete=selectedCase.assessed_intent==="accounting_report" && selectedCase.invoices.find(row=>row.id===invoiceId)?.posting_inputs_complete===false;
+    const blocked = rejected || incomplete || group.some(finding => finding.blocks_posting);
     async function decide(decision) {
       const dossier = selectedCase.id;
       for (const button of actions.querySelectorAll("button")) button.disabled = true;
@@ -1558,7 +1560,7 @@ function renderFraud() {
     const reject = control("Rejeter la facture", () => decide("reject"), "quiet reject-fraud");
     reject.dataset.decision = "reject";
     actions.append(approve, reject);
-    if (blocked) card.append(element("p", "L’approbation est indisponible tant que l’incohérence comptable n’est pas corrigée.", "help"));
+    if (blocked) card.append(element("p", incomplete?"Avertissement : données nécessaires à la comptabilisation manquantes. Consultez la pièce pour la corriger ou rejetez-la.":"L’approbation est indisponible tant que l’incohérence comptable n’est pas corrigée.", "help"));
     card.append(actions);
   }
   byId("finishFraud").hidden = !pending;

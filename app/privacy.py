@@ -149,11 +149,13 @@ def build_draft(
         token = _token(case_key, reverse, "invoice", invoice.id)
         invoice_tokens[(invoice.id, invoice.revision)] = token
         evidence_ids = tuple(_token(case_key, reverse, "evidence", link.id) for link in invoice.evidence)
-        if not evidence_ids or not invoice.lines:
-            raise ValueError("Invoice requires sourced lines")
+        if not evidence_ids:
+            raise ValueError("Invoice requires source evidence")
         if (invoice.id, invoice.revision) in exclusions:
             projected.append(ProtectedInvoice(token, invoice.direction, "excluded", None, ()))
             continue
+        if not invoice.lines:
+            raise ValueError("Invoice requires sourced lines")
         from app.accounting import invoice_totals
         protected_lines = []
         for line in invoice.lines:

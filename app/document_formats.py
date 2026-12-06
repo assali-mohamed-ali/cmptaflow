@@ -506,7 +506,7 @@ def decode(extraction, *, case_id, client_id, document_id, expected_role=None):
         elif anchor is None:
             evidence.append(replace(link, source=Source(case_id, document_id, "document", path=link.field)))
         elif "path" in anchor:
-            evidence.append(replace(link, source=Source(case_id, document_id, "xml", path=anchor["path"])))
+            evidence.append(replace(link, source=Source(case_id, document_id, anchor.get("method","xml"), path=anchor["path"])))
         else:
             source = Source(case_id, document_id, anchor["method"], page=anchor["page"], box=tuple(map(Decimal, anchor["box"])))
             confidence = None if anchor["confidence"] is None else Decimal(anchor["confidence"])
