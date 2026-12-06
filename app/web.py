@@ -253,6 +253,9 @@ def _api(workflow, environ, method, path):
     if method == "POST" and action == "fraud":
         payload = _json_body(environ, "expected_version")
         return {"version": workflow.screen_fraud(token, case_id, **payload)}
+    if method == "POST" and action == "fraud/invoice-decision":
+        payload = _json_body(environ, "expected_version", "invoice_id", "decision")
+        return {"version": workflow.decide_flagged_invoice(token, case_id, **payload)}
     if method == "POST" and action == "fraud/disposition":
         payload = _json_body(environ, "expected_version", "finding_id", "decision", "reason")
         return {"version": workflow.record_disposition(token, case_id, **payload)}

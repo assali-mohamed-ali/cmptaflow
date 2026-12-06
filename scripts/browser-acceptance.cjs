@@ -114,17 +114,14 @@ async function main() {
     };
     const dispose = async () => {
       await page.locator("#fraudPanel").waitFor();
-      while (await page.locator("#findings form").count()) {
-        const form = page.locator("#findings form").first();
-        const rule = await form.locator("..").getAttribute("data-rule");
-        const id = await form.locator("..").getAttribute("data-finding");
-        await form.locator("select").selectOption(rule === "bank_change" || rule === "near_duplicate" ? "dismiss" : "exclude");
-        await form.locator("input").fill("Contrôle des pièces synthétiques");
-        const response = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/disposition"));
-        await form.locator("button").click();
+      while (await page.locator("#findings .fraud-decision-actions").count()) {
+        const card = page.locator("#findings .flagged-invoice").filter({has:page.locator(".fraud-decision-actions")}).first();
+        const id = await card.getAttribute("data-invoice-id");
+        const reject = await card.locator('[data-rule="duplicate"]').count() || await card.locator('[data-decision="approve"]').isDisabled();
+        const response = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/invoice-decision"));
+        await card.locator(reject ? '[data-decision="reject"]' : '[data-decision="approve"]').click();
         assert.ok((await response).ok());
-        await page.locator("#agentForm button:enabled").waitFor({state: "attached"});
-        await page.waitForFunction((id) => !document.querySelector(`[data-finding="${CSS.escape(id)}"] form`), id);
+        await page.waitForFunction(id => !document.querySelector(`[data-invoice-id="${CSS.escape(id)}"] .fraud-decision-actions`),id);
       }
     };
 
@@ -159,7 +156,8 @@ async function main() {
     await gate("fraud_dispositions");
     await page.locator('#findings [data-rule="duplicate"]').waitFor();
     await page.locator('.finding[data-rule="vat"]').first().waitFor();
-    assert.equal(await page.locator('.finding[data-rule="vat"]').first().locator('option[value="dismiss"]').count(), 0);
+    assert.equal(await page.locator('.flagged-invoice').filter({has:page.locator('.finding[data-rule="vat"]')}).first().locator('[data-decision="approve"]').isDisabled(), true);
+    assert.equal(await page.locator("#findings input").count(), 0);
     await shot("09-fraud-overview");
     // Inspect the same persisted dossier in simple mode at each real backend gate.
     const compact = await browser.newPage({viewport:{width:1440,height:900}});

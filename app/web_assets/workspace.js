@@ -1368,12 +1368,34 @@ function renderFraud() {
     ["À traiter", report.findings.length - decisions.size], ["Factures exclues", new Set(report.findings
       .filter((item) => decisions.get(item.id)?.decision === "exclude").map((item) => item.invoices[0][0])).size],
   ]);
-  const shown = report.findings.filter((item) => (!rule || item.rule === rule)
-    && (!status || decisions.has(item.id) === (status === "resolved")));
+  const groups = new Map();
+  for (const finding of report.findings) {
+    const id = finding.invoices[0][0];
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(finding);
+  }
+  const shownGroups = [...groups].filter(([, group]) =>
+    (!rule || group.some(finding => finding.rule === rule)) &&
+    (!status || group.every(finding => decisions.has(finding.id)) === (status === "resolved")));
+  const shown = shownGroups.flatMap(([, group]) => group);
+  const cards = new Map();
   if (!shown.length) findings.append(element("p", report.findings.length ? "Aucun signalement ne correspond aux filtres." : "Aucune anomalie détectée par les contrôles réalisés.", "fraud-empty"));
   if (report.findings.length && !simpleMode) findings.prepend(element("p", "Ces signalements indiquent des écarts à vérifier.", "help"));
   for (const finding of shown) {
-    const item = document.createElement("article");
+    const invoiceId = finding.invoices[0][0];
+    if (!cards.has(invoiceId)) {
+      const groupCard = element("article", null, "flagged-invoice");
+      groupCard.dataset.invoiceId = invoiceId;
+      const invoice = selectedCase.invoices.find(row => row.id === invoiceId);
+      groupCard.append(element("h3", invoice?.filename || invoice?.reference || "Facture signalée"));
+      if (invoice) {
+        groupCard.append(element("p", [invoice.reference, invoice.supplier, money(invoice.totals.gross)].filter(Boolean).join(" · "), "finding-context"));
+        groupCard.append(control("Consulter la facture", () => openInvoice(invoiceId)));
+      }
+      findings.append(groupCard);
+      cards.set(invoiceId, groupCard);
+    }
+    const item = document.createElement("div");
     item.dataset.rule = finding.rule;
     item.dataset.finding = finding.id;
     item.className = "finding";
@@ -1391,10 +1413,6 @@ function renderFraud() {
     item.dataset.risk = finding.risk;
     item.dataset.resolved = String(decisions.has(finding.id));
     item.append(title, detail);
-    if (simpleMode) {
-      const related = selectedCase.invoices.find(row => row.id === finding.invoices[0][0]);
-      if (related) item.append(element("p", [related.reference || related.filename, related.supplier, money(related.totals.gross)].filter(Boolean).join(" · "), "finding-context"));
-    }
     item.append(evidence);
     const comparison = element("details");
     comparison.append(element("summary", "Comparer les factures concernées"));
@@ -1436,56 +1454,56 @@ function renderFraud() {
       ) : element("p", "Les révisions liées ne sont plus disponibles."));
     }));
     item.append(comparison);
-    if (finding.blocks_posting && pending) item.append(element("p", "Ce signalement bloque la comptabilisation. Corrigez la facture ou excluez-la.", "help"));
+    if (finding.blocks_posting && pending) item.append(element("p", "Incohérence comptable : la facture doit être corrigée ou rejetée.", "help"));
     const decision = decisions.get(finding.id);
-    if (decision) {
-      const text = document.createElement("p");
-      text.textContent = `${decision.decision === "exclude" ? "Facture exclue" : "Signalement écarté"} · ${decision.reviewer} · ${decision.reason}`;
-      item.append(text);
-    } else if (pending) {
-      const form = document.createElement("form");
-      const choice = document.createElement("select");
-      choice.setAttribute("aria-label", "Disposition");
-      if (simpleMode) {
-        const placeholder = new Option("Choisir une décision", "");
-        placeholder.disabled = true;
-        placeholder.selected = true;
-        choice.add(placeholder);
-        choice.required = true;
-      }
-      if (!finding.blocks_posting) choice.add(new Option("Écarter le signalement", "dismiss"));
-      choice.add(new Option("Exclure la facture", "exclude"));
-      const reason = document.createElement("input");
-      reason.placeholder = "Motif de l’expert-comptable";
-      reason.setAttribute("aria-label", "Motif de l’expert-comptable");
-      reason.required = true;
-      reason.maxLength = 512;
-      const button = document.createElement("button");
-      button.textContent = "Enregistrer la décision";
-      form.append(choice, reason, button);
-      form.addEventListener("submit", run(async () => {
-        const dossier = selectedCase.id;
-        button.disabled = true;
-        try {
-          await api(casePath() + "/fraud/disposition", "POST", {
-            expected_version: report.version, finding_id: finding.id, decision: choice.value, reason: reason.value,
-          });
-          if (selectedCase?.id !== dossier || !await openCase(dossier)) return;
-          if (!simpleMode && report.dispositions.length + 1 === report.findings.length) {
-            await coordinate({automatic: true});
-          }
-        } finally { button.disabled = false; }
-      }));
-      item.append(form);
+    if (decision) item.append(element("p", decision.decision === "exclude" ? "Signalement retenu" : "Signalement écarté", "muted"));
+    cards.get(invoiceId).append(item);
+  }
+  for (const [invoiceId, group] of shownGroups) {
+    const card = cards.get(invoiceId);
+    const remaining = group.filter(finding => !decisions.has(finding.id));
+    const rejected = group.some(finding => decisions.get(finding.id)?.decision === "exclude");
+    if (!remaining.length) {
+      card.append(element("p", rejected ? "Facture rejetée · exclue du rapport" : "Facture approuvée", "invoice-decision-status"));
+      continue;
     }
-    findings.append(item);
+    if (!pending) continue;
+    const actions = element("div", null, "fraud-decision-actions");
+    const blocked = rejected || group.some(finding => finding.blocks_posting);
+    async function decide(decision) {
+      const dossier = selectedCase.id;
+      for (const button of actions.querySelectorAll("button")) button.disabled = true;
+      try {
+        await api(casePath() + "/fraud/invoice-decision", "POST", {
+          expected_version: report.version, invoice_id: invoiceId, decision,
+        });
+        if (selectedCase?.id !== dossier || !await openCase(dossier)) return;
+        if (!simpleMode && fraudReview?.data.dispositions.length === fraudReview?.data.findings.length) {
+          await coordinate({automatic:true});
+        }
+      } catch (error) {
+        if (actions.isConnected) {
+          approve.disabled = blocked;
+          reject.disabled = false;
+        }
+        throw error;
+      }
+    }
+    const approve = control("Approuver la facture", () => decide("approve"), "approve-fraud");
+    approve.dataset.decision = "approve";
+    approve.disabled = blocked;
+    const reject = control("Rejeter la facture", () => decide("reject"), "quiet reject-fraud");
+    reject.dataset.decision = "reject";
+    actions.append(approve, reject);
+    if (blocked) card.append(element("p", "L’approbation est indisponible tant que l’incohérence comptable n’est pas corrigée.", "help"));
+    card.append(actions);
   }
   byId("finishFraud").hidden = !pending;
   byId("finishFraud").disabled = decisions.size !== report.findings.length;
   if (simpleMode) {
     byId("finishFraud").textContent = selectedCase.assessed_intent === "fraud_review" ? "Valider le contrôle" : "Valider les anomalies et continuer";
     byId("fraudNextHint").textContent = pending
-      ? decisions.size === report.findings.length ? "Les décisions sont enregistrées. Vous pouvez continuer." : "Traitez les signalements restants pour continuer."
+      ? decisions.size === report.findings.length ? "Les décisions sont enregistrées. Vous pouvez continuer." : "Approuvez ou rejetez chaque facture signalée."
       : "Le contrôle des anomalies est terminé.";
     byId("preparePrivacy").textContent = "Continuer vers l’analyse";
   }
