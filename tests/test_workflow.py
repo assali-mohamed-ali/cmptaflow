@@ -158,18 +158,39 @@ class WorkflowTests(unittest.TestCase):
         status, page = request("GET", "/")
         self.assertEqual(status, "200 OK")
         self.assertIn("Vérification documentaire".encode(), page)
+        self.assertEqual(request("GET", "/api/profile")[0], "403 Forbidden")
+        self.assertEqual(json.loads(request("GET", "/api/profile", self.reviewer)[1])["workspace"], "demo")
         case_url = f"/api/cases/{self.case}"
         self.assertEqual(request("GET", case_url)[0], "403 Forbidden")
         status, payload = request(
             "POST", case_url + "/documents", self.reviewer, PURCHASE,
             HTTP_X_CASE_VERSION="1", HTTP_X_DOCUMENT_ROLE="purchase", HTTP_X_AGENT_ROUTING="0",
+            HTTP_X_DOCUMENT_NAME="facture%20priv%C3%A9e.json",
         )
         self.assertEqual(status, "200 OK")
+        self.assertEqual(json.loads(payload)["format"], "json")
+        listing = json.loads(request("GET", "/api/cases", self.reviewer)[1])
+        self.assertEqual((listing[0]["document_count"], listing[0]["verified_count"]), (1, 0))
+        self.assertTrue(listing[0]["last_activity"])
+        self.assertEqual(json.loads(request("GET", "/api/cases", self.other)[1]), [])
+        invoice = json.loads(request("GET", case_url, self.reviewer)[1])["invoices"][0]
+        self.assertEqual(invoice["filename"], "facture privée.json")
+        self.assertEqual(invoice["supplier"], "Synthetic Paper Supplier")
+        self.assertNotIn(b"facture priv", self.path.read_bytes())
         path = case_url + "/invoices/" + json.loads(payload)["id"]
         self.assertEqual(request("GET", path, self.other)[0], "403 Forbidden")
         status, payload = request("GET", path, self.reviewer)
         self.assertEqual(status, "200 OK")
         self.assertEqual(json.loads(payload)["invoice"]["declared"]["gross"], "119.000")
+        with patch("app.web.assess_intake", return_value="invoice_review") as classifier:
+            body = json.dumps({"request": "Vérifie cette facture", "expected_version": 2}).encode()
+            self.assertEqual(request("POST", case_url + "/instruction", self.other, body)[0], "403 Forbidden")
+            classifier.assert_not_called()
+            self.assertEqual(request("POST", case_url + "/instruction", self.reviewer, body)[0], "200 OK")
+            snapshot = json.loads(request("GET", case_url, self.reviewer)[1])
+            self.assertEqual(snapshot["assessed_intent"], "invoice_review")
+            self.assertEqual(snapshot["version"], 3)
+            self.assertEqual(request("POST", case_url + "/instruction", self.reviewer, body)[0], "409 Conflict")
 
     def test_fraud_disposition_is_persisted_and_excluded_from_privacy_amounts(self):
         bad_sale = json.loads(SALE)

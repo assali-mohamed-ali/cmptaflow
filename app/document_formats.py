@@ -3,6 +3,7 @@
 from collections import defaultdict
 import csv
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from io import BytesIO, StringIO
 import json
@@ -14,7 +15,7 @@ from xml.etree.ElementTree import ParseError
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 import pymupdf
 
 from app import document_adapters
@@ -178,11 +179,11 @@ def _rows(words, width, height, page, method):
     return rows
 
 
-def _ocr(png, width, height, page):
+def _ocr(png, width, height, page, *, segmentation=6):
     executable = os.environ.get("TESSERACT_CMD") or "tesseract"
     try:
         result = subprocess.run(
-            [executable, "stdin", "stdout", "-l", "fra+ara", "--psm", "6", "tsv"],
+            [executable, "stdin", "stdout", "-l", "fra+ara", "--psm", str(segmentation), "tsv"],
             input=png, capture_output=True, timeout=18, check=True,
         )
     except (OSError, subprocess.SubprocessError) as error:
@@ -206,12 +207,32 @@ def _image_page(body):
         with Image.open(BytesIO(body)) as image:
             if image.format not in ("PNG", "JPEG") or image.width * image.height > MAX_PIXELS:
                 raise IntakeError("Upload a JPEG or PNG image of at most 10 megapixels")
-            sanitized = image.convert("RGB")
+            sanitized = ImageOps.exif_transpose(image).convert("RGB")
             output = BytesIO()
             sanitized.save(output, format="PNG")
-            return output.getvalue(), image.width, image.height
+            return output.getvalue(), sanitized.width, sanitized.height
     except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as error:
         raise IntakeError("The image could not be decoded") from error
+
+
+def _recognized(rows):
+    fields = {row_parts(row["text"])[0] for row in rows}
+    core = sum(field in fields for field in ("/currency", "/direction", "/totals/gross"))
+    return core, len(fields - {None})
+
+
+def _recover_ocr(png, width, height, page, first):
+    if _recognized(first) >= (3, 5):
+        return first
+    with Image.open(BytesIO(png)) as image:
+        improved = ImageOps.autocontrast(ImageOps.grayscale(image), cutoff=1)
+        buffer = BytesIO()
+        improved.save(buffer, format="PNG")
+    try:
+        retry = _ocr(buffer.getvalue(), width, height, page, segmentation=11)
+    except IntakeError:
+        return first
+    return retry if _recognized(retry) > _recognized(first) else first
 
 
 def _open_pdf(body):
@@ -241,8 +262,14 @@ def _pdf_rows(body):
                 pixels = page.get_pixmap(dpi=144, alpha=False)
                 if pixels.width * pixels.height > MAX_PIXELS:
                     raise IntakeError("The scanned PDF page is too large")
-                rows.extend(_ocr(pixels.tobytes("png"), pixels.width, pixels.height, index))
-    return rows
+                png = pixels.tobytes("png")
+                first = _ocr(png, pixels.width, pixels.height, index)
+                if _recognized(first) < (3, 5):
+                    clearer = page.get_pixmap(dpi=180, alpha=False)
+                    if clearer.width * clearer.height <= MAX_PIXELS:
+                        first = _recover_ocr(clearer.tobytes("png"), clearer.width, clearer.height, index, first)
+                rows.extend(first)
+        return rows, len(pdf)
 
 
 def _label(value):
@@ -274,7 +301,7 @@ def field_path(raw):
 
 
 def visible_value(field, raw):
-    value = raw.strip()
+    value = "".join(letter for letter in raw if unicodedata.category(letter) != "Cf").strip()
     normalized = _label(value)
     if field == "/direction":
         return {"achat": "purchase", "vente": "sale", "شراء": "purchase", "بيع": "sale"}.get(normalized, normalized)
@@ -285,16 +312,39 @@ def visible_value(field, raw):
         value = normalized.replace(",", ".")
         return value if re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", value) else None
     if field == "/issued_on":
-        return value.translate(ARABIC_NUMERALS)
+        translated = value.translate(ARABIC_NUMERALS)
+        if match := re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", translated):
+            day, month, year = map(int, match.groups())
+            try:
+                return date(year, month, day).isoformat()
+            except ValueError:
+                return None
+        return translated if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", translated) else None
     return value
+
+
+def row_parts(text):
+    label, separator, value = text.partition(":")
+    if not separator:
+        return None, ""
+    field = field_path(label)
+    if field or _label(value):
+        return field, value
+    # OCR may place a left-to-right value before the Arabic field label.
+    if not any("\u0600" <= letter <= "\u06ff" for letter in label):
+        return None, ""
+    for gap in re.finditer(r"\s+", label):
+        field = field_path(label[gap.end():])
+        if field:
+            return field, label[:gap.start()]
+    return None, ""
 
 
 def _extract_rows(rows):
     items = {"type": "invoice", "lines": []}
     anchors = {}
     for row in rows:
-        label, colon, value = row["text"].partition(":")
-        field = field_path(label) if colon else None
+        field, value = row_parts(row["text"])
         if field is None or not value.strip():
             continue
         if field in anchors:
@@ -322,10 +372,12 @@ def extract(body, kind):
     if kind == "xml":
         return _extract_xml(body) | {"kind": kind}
     if kind == "pdf":
-        return _extract_rows(_pdf_rows(body)) | {"kind": kind}
+        rows, pages = _pdf_rows(body)
+        return _extract_rows(rows) | {"kind": kind, "pages": pages}
     if kind == "image":
         png, width, height = _image_page(body)
-        return _extract_rows(_ocr(png, width, height, 1)) | {"kind": kind}
+        first = _ocr(png, width, height, 1)
+        return _extract_rows(_recover_ocr(png, width, height, 1, first)) | {"kind": kind, "pages": 1}
     raise IntakeError("Choose a supported file type")
 
 

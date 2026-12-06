@@ -47,6 +47,7 @@ def build_workbook(*, period, analysis, expected, references, findings, decision
     _headings(overview, ("Indicateur", "Valeur"))
     _append(overview, ("Période comptable", period))
     _append(overview, ("Statut", "Provisoire · Soldes d’ouverture et livres auxiliaires requis"))
+    _append(overview, ("Factures exclues", sum(item.exclusion_reason is not None for item in expected)))
     for summary in analysis.summaries:
         _append(overview, (summary.metric_code, Decimal(summary.value)))
 

@@ -105,7 +105,10 @@ def propose(invoice: Invoice, source: dict, field: str) -> Candidate | None:
     if len(rows) != 1:
         return None
     excerpt = rows[0][:512]
-    observed = document_formats.visible_value(field, excerpt.partition(":")[2])
+    source_field, source_value = document_formats.row_parts(excerpt)
+    if source_field != field:
+        return None
+    observed = document_formats.visible_value(field, source_value)
     if not observed:
         return None
     try:

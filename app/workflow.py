@@ -75,6 +75,11 @@ CREATE TABLE IF NOT EXISTS documents(
     invoice_id TEXT NOT NULL, body BLOB NOT NULL, digest TEXT NOT NULL,
     PRIMARY KEY(case_id, id), UNIQUE(case_id, invoice_id)
 );
+CREATE TABLE IF NOT EXISTS document_details(
+    case_id TEXT NOT NULL, document_id TEXT NOT NULL, body BLOB NOT NULL,
+    PRIMARY KEY(case_id, document_id),
+    FOREIGN KEY(case_id, document_id) REFERENCES documents(case_id, id)
+);
 CREATE TABLE IF NOT EXISTS extractions(
     case_id TEXT NOT NULL, document_id TEXT NOT NULL, body BLOB NOT NULL,
     PRIMARY KEY(case_id, document_id),
@@ -164,13 +169,13 @@ class Workflow:
         self.cipher = AESGCM(key)
         with self._transaction(write=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 3:
+            if version > 4:
                 raise ValueError("This database requires a newer ComptaFlow version")
             for statement in SCHEMA.strip().split(";"):
                 if statement.strip():
                     db.execute(statement)
-            if version < 3:
-                db.execute("PRAGMA user_version = 3")
+            if version < 4:
+                db.execute("PRAGMA user_version = 4")
 
     @contextmanager
     def _transaction(self, *, write=False):
@@ -234,6 +239,11 @@ class Workflow:
         db.execute("INSERT INTO companies VALUES (?, ?, ?)", (company_id, session.workspace_id, name))
         db.execute("INSERT INTO company_access VALUES (?, ?)", (session.expert_id, company_id))
         return company_id
+
+    def profile(self, token):
+        with self._transaction() as db:
+            session = self._session(db, token)
+            return {"expert": session.actor, "workspace": session.workspace_id}
 
     def list_companies(self, token):
         with self._transaction() as db:
@@ -426,13 +436,52 @@ class Workflow:
     def list_cases(self, token):
         with self._transaction() as db:
             session = self._session(db, token)
-            return [dict(row) for row in db.execute(
-                """SELECT ledger.id, ledger.period, ledger.state, ledger.version, c.id AS company_id,
-                          c.name AS company_name FROM cases ledger JOIN dossiers d ON d.case_id=ledger.id
+            rows = db.execute(
+                """SELECT ledger.*, c.id AS company_id, c.name AS company_name,
+                          (SELECT COUNT(*) FROM documents WHERE case_id=ledger.id) AS document_count,
+                          (SELECT COUNT(*) FROM verifications v WHERE v.case_id=ledger.id AND v.revision=
+                              COALESCE((SELECT MAX(revision) FROM corrections x
+                                        WHERE x.case_id=v.case_id AND x.invoice_id=v.invoice_id), 1)) AS verified_count,
+                          (SELECT at FROM audit WHERE case_id=ledger.id ORDER BY sequence DESC LIMIT 1) AS last_activity,
+                          (SELECT MAX(version) FROM screenings WHERE case_id=ledger.id) AS screening_version
+                   FROM cases ledger JOIN dossiers d ON d.case_id=ledger.id
                    JOIN companies c ON c.id=d.company_id JOIN company_access a ON a.company_id=c.id
-                   WHERE a.expert_id=? AND c.workspace_id=? ORDER BY ledger.rowid DESC""",
+                   WHERE a.expert_id=? AND c.workspace_id=? ORDER BY last_activity DESC, ledger.id""",
                 (session.expert_id, session.workspace_id),
-            )]
+            ).fetchall()
+            results = []
+            for row in rows:
+                current = {key: row[key] for key in ("id", "period", "state", "version", "company_id", "company_name",
+                                                     "document_count", "verified_count", "last_activity")}
+                current["findings"] = None
+                current["unresolved_findings"] = None
+                if row["screening_version"] is not None and row["state"] not in ("review", "verified"):
+                    findings, dispositions, _, _ = self._screening(db, row)
+                    current["findings"] = len(findings)
+                    current["unresolved_findings"] = len(findings) - len(dispositions)
+                results.append(current)
+            return results
+
+    def clarify(self, token, case_id, *, expected_version, request, intent):
+        with self._transaction(write=True) as db:
+            session = self._session(db, token)
+            case = self._case(db, session, case_id, expected_version, states=("intake", "review"))
+            ingestion.plan_intake(request, case["period"], (), client_id=case["client_id"], case_id=case_id,
+                                  assessed=True, intent=intent)
+            encrypted = self._seal(request.encode(), case["client_id"], case_id, "request")
+            db.execute("UPDATE cases SET request=? WHERE id=?", (encrypted, case_id))
+            db.execute(
+                "INSERT INTO case_intents VALUES (?, ?) ON CONFLICT(case_id) DO UPDATE SET intent=excluded.intent",
+                (case_id, intent),
+            )
+            return self._change(db, case, session, case["state"], "case.instruction_clarified")
+
+    def _document_details(self, db, case, row):
+        details = db.execute("SELECT body FROM document_details WHERE case_id=? AND document_id=?",
+                             (case["id"], row["id"])).fetchone()
+        if details is None:
+            return {"filename": None, "format": None, "bytes": None}
+        return json.loads(self._open(details["body"], case["client_id"], case["id"], "file-details", row["id"]))
 
     @staticmethod
     def _intent(db, case):
@@ -444,7 +493,8 @@ class Workflow:
             session = self._session(db, token)
             case = self._case(db, session, case_id)
             case_request = self._request(case)
-            invoices = [self._invoice(db, case, row) for row in self._documents(db, case_id)]
+            documents = self._documents(db, case_id)
+            invoices = [self._invoice(db, case, row) for row in documents]
             intent = self._intent(db, case)
             plan = local_agent.plan(
                 case_request, case["period"], invoices, client_id=case["client_id"], case_id=case_id,
@@ -452,11 +502,14 @@ class Workflow:
             )
             approvals = {(a.invoice_id, a.revision): a.invoice_digest for a in self._approvals(db, case)}
             summary = []
-            for invoice in invoices:
+            for invoice, document in zip(invoices, documents, strict=True):
                 digest = verification.invoice_digest(invoice)
                 summary.append({
                     "id": invoice.id, "direction": invoice.direction, "revision": invoice.revision,
                     "reference": invoice.reference, "digest": digest,
+                    "supplier": invoice.supplier.name if invoice.supplier else None, "issued_on": invoice.issued_on,
+                    "totals": asdict(invoice.declared), "currency": invoice.currency,
+                    **self._document_details(db, case, document),
                     "verified": approvals.get((invoice.id, invoice.revision)) == digest,
                 })
             return {
@@ -484,7 +537,11 @@ class Workflow:
     def upload_json(self, token, case_id, *, expected_version, body, role):
         return self.upload_document(token, case_id, expected_version=expected_version, body=body, role=role, kind="json")
 
-    def upload_document(self, token, case_id, *, expected_version, body, role, kind):
+    def upload_document(self, token, case_id, *, expected_version, body, role, kind, filename=None):
+        if filename is not None:
+            filename = filename.replace("\\", "/").rsplit("/", 1)[-1]
+            if not filename.strip() or len(filename) > 255 or any(not char.isprintable() for char in filename):
+                raise ValueError("Invalid document filename")
         if role not in ingestion.REQUIRED:
             raise ValueError("Choose a purchase or sale role")
         with self._transaction() as db:
@@ -504,6 +561,9 @@ class Workflow:
                 raise Conflict("This document is already attached to the case")
             encrypted = self._seal(body, case["client_id"], case_id, "source", document_id)
             db.execute("INSERT INTO documents VALUES (?, ?, ?, ?, ?)", (case_id, document_id, invoice.id, encrypted, digest))
+            details = json.dumps({"filename": filename, "format": document_adapters._format(body), "bytes": len(body)}).encode()
+            sealed_details = self._seal(details, case["client_id"], case_id, "file-details", document_id)
+            db.execute("INSERT INTO document_details VALUES (?, ?, ?)", (case_id, document_id, sealed_details))
             if extraction is not None:
                 mapped = self._seal(json.dumps(extraction).encode(), case["client_id"], case_id, "extraction", document_id)
                 db.execute("INSERT INTO extractions VALUES (?, ?, ?)", (case_id, document_id, mapped))
@@ -518,8 +578,11 @@ class Workflow:
             invoice = self._invoice(db, case, document)
             extracted = self._extraction(db, case, document)
             source = json.loads(self._source(case, document)) if extracted is None else extracted["source"]
+            pages = (extracted.get("pages") if extracted else None) or max(
+                (item.source.page or 0 for item in invoice.evidence), default=0,
+            )
             return {
-                "source": source,
+                "source": source, "pages": pages,
                 "invoice": asdict(invoice), "digest": verification.invoice_digest(invoice),
                 "case_version": case["version"],
             }
@@ -623,14 +686,46 @@ class Workflow:
     def fraud_report(self, token, case_id):
         with self._transaction() as db:
             session = self._session(db, token)
-            case = self._case(db, session, case_id, states=(
-                "fraud_review", "fraud_complete", "privacy_review", "privacy_approved",
-            ))
+            case = self._case(db, session, case_id)
+            if case["state"] in ("intake", "review", "verified"):
+                raise Conflict("Fraud screening is not yet available")
             findings, dispositions, insufficient, _ = self._screening(db, case)
             return {
                 "version": case["version"], "findings": [asdict(item) for item in findings],
                 "dispositions": [asdict(item) for item in dispositions], "insufficient_history": insufficient,
             }
+
+    def fraud_comparison(self, token, case_id, finding_id):
+        with self._transaction() as db:
+            session = self._session(db, token)
+            case = self._case(db, session, case_id)
+            if case["state"] in ("intake", "review", "verified"):
+                raise Conflict("Fraud screening is not yet available")
+            findings, _, _, _ = self._screening(db, case)
+            finding = next((item for item in findings if item.id == finding_id), None)
+            if finding is None:
+                raise AccessDenied("Finding is unavailable")
+            result = []
+            for invoice_id, revision in finding.invoices[:20]:
+                row = db.execute(
+                    """SELECT ledger.* FROM documents f JOIN dossiers d ON d.case_id=f.case_id
+                       JOIN cases ledger ON ledger.id=f.case_id WHERE d.company_id=? AND f.invoice_id=?""",
+                    (case["company_id"], invoice_id),
+                ).fetchone()
+                if row is None:
+                    continue
+                document = self._document(db, row["id"], invoice_id)
+                invoice = self._invoice(db, row, document)
+                if invoice.revision != revision:
+                    continue
+                bank = None
+                if finding.rule is fraud.Rule.BANK_CHANGE and invoice.supplier:
+                    accounts = [item.value.strip() for item in invoice.supplier.bank_ids]
+                    bank = ", ".join("•••• " + account[-4:] if len(account) > 4 else "••••" for account in accounts) or None
+                result.append({"id": invoice.id, "reference": invoice.reference, "issued_on": invoice.issued_on,
+                               "supplier": invoice.supplier.name if invoice.supplier else None,
+                               "gross": invoice.declared.gross, "bank": bank})
+            return result
 
     def record_disposition(self, token, case_id, *, expected_version, finding_id, decision, reason):
         decision = fraud.Decision(decision)
@@ -789,7 +884,7 @@ class Workflow:
             session = self._session(db, token)
             case = self._case(db, session, case_id, states=(
                 "analysis_review", "analysis_approved", "analysis_sending", "analysis_invalid",
-                "analysis_uncertain", "analysis_validated",
+                "analysis_uncertain", "analysis_validated", "report_review", "release_review", "released",
             ))
             row = self._attempt(db, self._privacy_draft(db, case_id))
             return {

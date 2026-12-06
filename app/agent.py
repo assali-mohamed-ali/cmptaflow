@@ -1,6 +1,7 @@
 """Local model selects bounded actions; the workflow remains the authority."""
 
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from hashlib import sha256
 import hmac
 import json
@@ -340,7 +341,8 @@ class Agent:
             if action == "inspect_missing_fields" and (state["missing_roles"] or not state["document_ids"]):
                 pending = "missing_documents"
             status = "waiting" if pending else "completed"
-            trace = {"tool": action, "stage": state["stage"], "version": case["version"], "status": status}
+            trace = {"tool": action, "stage": state["stage"], "version": case["version"], "status": status,
+                     "at": datetime.now(timezone.utc).isoformat()}
             suggested_field = None
             if action == "suggest_source_candidate":
                 for invoice_id, field in case["plan"]["missing_fields"][:4]:

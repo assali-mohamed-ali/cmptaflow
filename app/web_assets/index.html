@@ -4,150 +4,285 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ComptaFlow · Espace comptable</title>
-  <style>
-    :root { color-scheme: light; font: 16px system-ui, sans-serif; background: #f1f1e8; color: #172d27; }
-    body { margin: 0; }
-    header { background: #153f36; color: #fff; padding: 1.5rem max(1rem, calc((100vw - 1120px)/2)); }
-    h1 { color: #f3cf81; margin: 0; font-size: 1.65rem; }
-    h2 { margin: 0 0 1rem; font-size: 1.25rem; }
-    h3 { margin-bottom: .5rem; }
-    main { max-width: 1120px; margin: auto; padding: 1rem; display: grid; gap: 1rem; }
-    section { padding: 1.25rem; border: 1px solid #bcc9be; background: #fff; border-radius: .65rem; }
-    form, .actions { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-bottom: .75rem; }
-    label { display: grid; gap: .4rem; max-width: 100%; }
-    input, select, textarea, button { font: inherit; padding: .55rem .7rem; border: 1px solid #657b73; border-radius: .35rem; }
-    button { background: #19614d; color: #fff; cursor: pointer; }
-    button:disabled { background: #63736b; cursor: default; }
-    input[type=password] { width: min(22rem, 68vw); }
-    pre { overflow: auto; max-height: 26rem; padding: .8rem; background: #f5f7f5; font-size: .83rem; }
-    .comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; }
-    .invoice { display: flex; gap: 1rem; align-items: center; justify-content: space-between; border-top: 1px solid #d4ddd6; padding: .55rem 0; }
-    .source-image { position: relative; width: fit-content; max-width: 100%; margin: .75rem 0; }
-    .source-image img { display: block; max-width: 100%; }
-    #sourceBox { position: absolute; box-sizing: border-box; border: 2px solid #13704f; background: #61d69e33; }
-    #status { margin: 0; min-height: 1.4em; }
-    :focus-visible { outline: 3px solid #8a5900; outline-offset: 3px; }
-    [hidden] { display: none !important; }
-  </style>
-  <script src="/workspace.js" defer></script>
+  <link rel="stylesheet" href="/workspace.css">
+  <script src="/workspace.js" type="module"></script>
 </head>
 <body>
-  <header><h1>ComptaFlow</h1><p>L’IA prépare. Le code vérifie. L’expert-comptable décide.</p></header>
-  <main>
-    <section aria-label="Session">
-      <form id="login">
-        <label>Jeton expert <input id="token" type="password" autocomplete="off" required></label>
-        <button>Ouvrir l’espace</button><button id="logout" type="button" hidden>Se déconnecter</button>
-      </form>
-      <p id="status" role="status" aria-live="polite"></p>
-    </section>
-    <section id="intake" hidden>
-      <h2>Tableau de bord</h2>
-      <form id="companyForm">
-        <label>Raison sociale <input name="name" maxlength="128" required></label>
-        <button>Ajouter la société</button>
-      </form>
-      <form id="create">
-        <label>Société <select id="companyList" name="company_id" required></select></label>
-        <label>Instruction de l'expert-comptable <textarea name="request" maxlength="512" placeholder="Analyse les factures et prépare le dossier comptable." required></textarea></label>
-        <label>Période comptable <input name="period" type="month" required></label>
-        <label><input id="deterministicMode" type="checkbox"> Mode de secours déterministe (rapport complet)</label>
-        <label>Analyse prévue <select id="initialProvider"><option value="local">Ollama local</option><option value="cloud">Groq distant</option></select></label>
-        <button>Créer le dossier</button>
-      </form>
-      <label>Ouvrir un dossier <select id="caseList"></select></label>
-    </section>
-    <section id="casePanel" hidden>
-      <h2>Dossier comptable</h2>
-      <p id="caseSummary"></p>
-      <p id="missing"></p>
-      <p id="clarification"></p>
-      <form id="upload">
-        <label>Nature du lot <select name="role"><option value="purchase">Achats</option><option value="sale">Ventes</option></select></label>
-        <label>Pièces comptables <input name="file" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple required></label>
-        <button>Joindre les pièces</button>
-      </form>
-      <ul id="uploadResults" aria-live="polite"></ul>
-      <div id="invoices"></div>
-      <div class="actions">
-        <button id="finishReview" type="button" hidden>Terminer la vérification</button>
-        <button id="startScreening" type="button" hidden>Lancer le contrôle des anomalies</button>
-        <button id="showAudit" type="button" hidden>Afficher le journal d’audit</button>
-      </div>
-      <ol id="audit" hidden></ol>
-      <div id="agentPanel" hidden>
-        <h3>Assistant IA</h3>
-        <label><input type="checkbox" id="pauseAssistant"> Suspendre la reprise automatique</label>
-        <form id="agentForm">
-          <label>Fournisseur d’analyse <select name="provider"><option value="local">Ollama (local)</option><option value="cloud">Groq (autorisation et envoi explicites)</option></select></label>
-          <button>Démarrer ou reprendre l’assistant</button>
+  <a class="skip" href="#main">Aller au contenu</a>
+  <section id="auth" class="auth">
+    <div class="auth-brand">
+      <span class="brand-mark" aria-hidden="true">CF</span>
+      <h1>ComptaFlow</h1>
+      <p>L’IA prépare. Le code vérifie.<br>L’expert-comptable décide.</p>
+    </div>
+    <form id="login" class="stack">
+      <h2>Connexion à l’espace comptable</h2>
+      <label id="loginField">Jeton d’accès expert
+        <input id="token" type="password" autocomplete="off" aria-describedby="tokenHelp" required>
+        <small id="tokenHelp">Collez le jeton fourni lors de la création de votre compte.</small>
+      </label>
+      <label class="inline"><input id="showToken" type="checkbox"> Afficher le jeton</label>
+      <button id="signIn">Ouvrir l’espace</button>
+    </form>
+  </section>
+  <div id="workspace" class="shell" hidden>
+    <aside id="sidebar" class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">CF</span><span>ComptaFlow <small id="workspaceName"></small></span></div>
+      <nav id="navigation" aria-label="Navigation principale"></nav>
+      <footer><p id="localStatus" class="readiness">Statut du modèle à vérifier</p>
+        <p id="sidebarExpert"></p><button id="logout" type="button" class="quiet">Se déconnecter</button>
+      </footer>
+    </aside>
+    <div class="surface">
+      <header class="topbar">
+        <button id="toggleNav" type="button" class="quiet" aria-label="Navigation" aria-controls="sidebar" aria-expanded="true">☰</button>
+        <div class="crumb"><span id="pageName">Tableau de bord</span><small id="topContext"></small></div>
+        <button id="pendingLink" type="button" class="quiet" hidden></button>
+        <p id="modeBadge" class="pill">Analyse locale</p>
+        <button id="newCase" type="button">Nouveau dossier</button>
+      </header>
+      <main id="main" tabindex="-1">
+        <section id="dashboard" data-view="dashboard">
+          <h1>Tableau de bord</h1>
+          <div id="stats" class="metrics"></div>
+          <div class="columns dashboard-columns">
+            <div><h2>Décisions à prendre</h2><div id="pendingCases"></div><h2>Activité récente</h2><div id="recentActivity"></div></div>
+            <div><h2>Dossiers récents</h2><div id="recentCases"></div><h2>Rapports disponibles</h2><div id="recentReports"></div>
+            <h2>Sociétés suivies</h2><div id="companyOverview"></div></div>
+          </div>
+        </section>
+        <section id="intake" data-view="dossiers">
+          <h1>Dossiers comptables</h1>
+          <div class="filters">
+            <label>Recherche <input id="caseSearch" type="search" placeholder="Société, période ou statut"></label>
+            <label>Société <select id="companyFilter"></select></label>
+            <label>Période <select id="periodFilter"></select></label>
+            <label>Statut <select id="caseStatusFilter"></select></label>
+            <label>Tri <select id="caseSort"><option value="activity">Activité récente</option><option value="company">Société</option><option value="period">Période</option></select></label>
+          </div>
+          <div id="caseTable"></div>
+          <label class="compact-select">Ouvrir un dossier <select id="caseList"></select></label>
+          <details><summary>Sociétés gérées</summary><div id="companies"></div><button id="addCompany" class="quiet" type="button">Ajouter une société</button></details>
+        </section>
+    <section id="composer" data-view="create" aria-labelledby="createHeading" hidden>
+      <h2 id="createHeading" tabindex="-1">Nouveau dossier</h2>
+      <details id="companyOptions">
+        <summary>Ajouter une société</summary>
+        <form id="companyForm">
+          <label>Nom de la société <input name="name" maxlength="128" placeholder="Ex. Papeterie Atlas" required></label>
+          <button class="quiet">Ajouter la société</button>
         </form>
-        <p id="agentStatus" role="status" aria-live="polite"></p>
-        <details id="agentDetails" hidden><summary>Plan et opérations</summary><ol id="agentTrace"></ol></details>
-      </div>
+      </details>
+      <form id="create" class="stack">
+        <p id="companyHelp" class="help"></p>
+        <div class="columns">
+          <label>Société <select id="companyList" name="company_id" required></select></label>
+          <label>Période des factures
+            <input name="period" type="month" aria-describedby="periodHelp" required>
+            <small id="periodHelp">Choisissez le mois et l’année à traiter.</small>
+          </label>
+        </div>
+        <fieldset>
+          <legend>Factures à importer (facultatif)</legend>
+          <div class="columns">
+            <label>Factures reçues · Achats<input id="draftPurchase" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple></label>
+            <label>Factures émises · Ventes<input id="draftSale" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple></label>
+          </div>
+          <p class="help">Vous pouvez aussi ajouter les pièces après la création du dossier.</p>
+        </fieldset>
+        <div>
+          <p id="taskLabel">Que voulez-vous faire ?</p>
+          <div class="choices" role="group" aria-labelledby="taskLabel">
+            <button id="taskReport" type="button" aria-pressed="true" data-task="Analyse les factures, détecte les opérations suspectes et prépare le classeur comptable.">Préparer un rapport Excel</button>
+            <button id="taskInvoice" type="button" aria-pressed="false" data-task="Vérifie les informations de cette facture.">Vérifier des factures</button>
+            <button id="taskFraud" type="button" aria-pressed="false" data-task="Recherche les doublons et les changements suspects de RIB.">Chercher des anomalies</button>
+          </div>
+        </div>
+        <label>Instruction pour l’assistant
+          <textarea name="request" rows="3" maxlength="512" aria-describedby="requestHelp" required>Analyse les factures, détecte les opérations suspectes et prépare le classeur comptable.</textarea>
+          <small id="requestHelp">L’exemple est prêt à l’emploi. Modifiez-le pour préciser votre demande.</small>
+        </label>
+        <details>
+          <summary>Options avancées</summary>
+          <label class="inline"><input id="deterministicMode" type="checkbox"> Préparer le rapport sans assistant</label>
+          <label>Où effectuer l’analyse du rapport ?
+            <select id="initialProvider"><option value="local">Sur cet ordinateur (Ollama)</option><option value="cloud">En ligne (Groq)</option></select>
+            <small>L’envoi vers Groq demande une autorisation explicite.</small>
+          </label>
+        </details>
+        <button id="createCase">Créer et lancer le dossier</button>
+      </form>
     </section>
-    <section id="reviewPanel" hidden>
+    <section id="casePanel" data-view="assistant" hidden>
+      <div class="section-heading">
+        <div><h2 id="caseHeading" tabindex="-1">Dossier comptable</h2><p id="caseSummary" class="muted"></p></div>
+      </div>
+      <div class="next" aria-labelledby="nextHeading">
+        <h3 id="nextHeading">Prochaine étape</h3>
+        <p id="nextAction" role="status"></p>
+        <p id="missing" class="help"></p>
+        <p id="clarification" class="help"></p>
+        <button id="goToStep" type="button" class="quiet" hidden></button>
+      </div>
+      <div class="assistant-layout">
+        <aside><h3>Dossier</h3><p id="assistantContext"></p><p id="assistantDocuments" class="muted"></p>
+          <button id="assistantDocs" class="quiet" type="button">Ouvrir les documents</button>
+          <button id="assistantAnalysis" class="quiet" type="button" hidden>Voir l’analyse</button>
+          <ol id="workflowSteps" class="steps"></ol>
+        </aside>
+        <div class="conversation"><h3>Échanges avec l’assistant</h3><div id="conversation"></div>
+          <details id="clarifyOptions"><summary>Préciser la demande</summary>
+            <form id="clarify" class="stack"><label>Instruction pour l’assistant<textarea name="request" rows="3" maxlength="512" required></textarea></label>
+              <button>Mettre à jour l’instruction</button></form>
+          </details>
+        </div>
+        <aside id="agentTimeline"><h3>Plan et opérations</h3><ol id="planOverview" class="steps"></ol><ol id="timeline" class="steps"></ol></aside>
+      </div>
+      <details id="agentPanel" class="secondary" hidden>
+        <summary>Suivi du dossier et actions avancées</summary>
+        <p id="agentStatus" role="status" aria-live="polite"></p>
+        <label class="inline"><input type="checkbox" id="pauseAssistant"> Suspendre la reprise automatique</label>
+        <form id="agentForm">
+          <label>Fournisseur d’analyse <select name="provider"><option value="local">Ollama (local)</option><option value="cloud">Groq (envoi sur autorisation)</option></select></label>
+          <button class="quiet">Reprendre l’assistant</button>
+        </form>
+        <div class="actions">
+          <button id="finishReview" class="quiet" type="button" hidden>Terminer la vérification</button>
+          <button id="startScreening" class="quiet" type="button" hidden>Lancer le contrôle des anomalies</button>
+        </div>
+      </details>
+    </section>
+    <section id="documentsPage" data-view="documents" hidden>
+      <h1>Documents</h1>
+      <p id="documentTip" class="help"></p>
+      <form id="upload" class="stack">
+        <div class="columns">
+          <label>Type de factures
+            <select name="role" required><option value="">Choisissez un type</option><option value="purchase">Achats</option><option value="sale">Ventes</option></select>
+            <small>Achats si votre société a reçu les factures. Ventes si elle les a émises.</small>
+          </label>
+          <label id="dropZone" class="drop-zone">Déposez des fichiers ici ou choisissez-les
+            <input name="file" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple required>
+            <small>PDF, photo JPG ou PNG, XML ou JSON. Sélectionnez plusieurs fichiers du même type si besoin.</small>
+          </label>
+        </div>
+        <button>Importer les factures</button>
+      </form>
+      <ul id="uploadResults" class="file-queue" aria-live="polite"></ul>
+      <details id="documentList" tabindex="-1" hidden>
+        <summary>Factures du dossier</summary>
+        <p id="invoiceCount" class="help"></p>
+        <div class="filters"><label>Rechercher une facture <input id="documentSearch" type="search" placeholder="Référence, fichier ou fournisseur"></label>
+          <label>Vérification <select id="documentStatus"><option value="">Toutes</option><option value="pending">À vérifier</option><option value="verified">Vérifiées</option></select></label></div>
+        <div id="invoices"></div>
+      </details>
+    </section>
+    <section id="auditPage" data-view="audit" hidden>
+      <h1>Journal d’audit</h1>
+      <div class="filters"><label>Rechercher une opération <input id="auditSearch" type="search"></label>
+        <label>Origine <select id="auditKind"><option value="">Toutes</option><option value="expert">Expert</option><option value="agent">Assistant</option><option value="system">Système</option></select></label></div>
+      <button id="showAudit" type="button" class="quiet">Actualiser le journal</button>
+      <div id="audit"></div>
+    </section>
+    <section id="settings" data-view="settings">
+      <h1>Paramètres</h1><h2>Profil expert</h2><dl id="profileInfo"></dl>
+      <h2>État des services</h2><dl id="serviceInfo"></dl><button id="refreshHealth" class="quiet" type="button">Vérifier les services</button>
+      <h2>Affichage</h2><label class="inline"><input id="compactNav" type="checkbox"> Réduire le menu latéral sur ordinateur</label>
+    </section>
+    <section id="emptyView" hidden><h2>Sélectionnez un dossier</h2><p>Ouvrez un dossier comptable pour voir ses documents, ses contrôles et son rapport.</p><button id="goDossiers" type="button">Voir mes dossiers</button></section>
+    <section id="reviewPanel" data-view="verification" tabindex="-1" aria-label="Vérification documentaire" hidden>
       <h2>Vérification documentaire</h2>
       <div class="comparison">
         <div>
           <h3>Pièce originale</h3>
-          <div id="sourceVisual" hidden>
-            <label>Preuve dans la pièce <select id="sourceAnchor"></select></label>
-            <div class="source-image"><img id="sourceImage" alt="Page originale de la facture"><span id="sourceBox" aria-hidden="true"></span></div>
+          <div id="sourceVisual" tabindex="0" hidden>
+            <div class="source-tools">
+              <label>Page <select id="sourcePage"></select></label>
+              <label>Repère dans la pièce <select id="sourceAnchor"></select></label>
+              <label>Zoom <select id="sourceZoom"><option value="width">Largeur</option><option value="page">Page entière</option><option value="125">125 %</option><option value="175">175 %</option></select></label>
+            </div>
+            <div class="source-image"><img id="sourceImage" alt="Page originale de la facture"><span id="sourceBox" aria-hidden="true" hidden></span></div>
           </div>
-          <pre id="source"></pre>
+          <div id="source"></div>
         </div>
-        <div><h3>Révision et éléments de preuve</h3><pre id="revision"></pre></div>
+        <div><h3>Champs extraits</h3><div id="invoiceFields"></div>
+          <details><summary>Lignes de facture</summary><div id="invoiceLines"></div></details>
+          <details><summary>Ventilation de TVA</summary><div id="invoiceVat"></div></details>
+          <details><summary>Historique des corrections</summary><div id="correctionsHistory"></div></details>
+          <details><summary>Détails de la révision et des preuves</summary><pre id="revision" tabindex="0"></pre></details>
+        </div>
       </div>
-      <form id="correction">
-        <label>Champ à vérifier <input name="field" placeholder="/totals/gross" required></label>
-        <label>Nouvelle valeur <input name="value" maxlength="512"></label>
-        <label>Motif <input name="reason" maxlength="512" required></label>
-        <button>Enregistrer la correction</button>
-        <button id="suggestCorrection" type="button">Demander une proposition à Ollama</button>
-      </form>
-      <p id="candidate" role="status"></p>
-      <button id="approve" type="button">Approuver cette révision</button>
+      <p>Comparez les valeurs extraites à la facture. Si elles sont exactes, confirmez la facture.</p>
+      <div class="actions">
+        <button id="approve" type="button">Confirmer cette facture</button>
+        <button id="closeInvoice" class="quiet" type="button">Retour aux factures</button>
+      </div>
+      <details id="correctionOptions">
+        <summary>Corriger une valeur</summary>
+        <form id="correction" class="stack">
+          <label>Champ à corriger <select name="field" required></select></label>
+          <label>Valeur sur la facture <input name="value" maxlength="512"><small id="valueHelp"></small></label>
+          <label>Pourquoi cette correction ? <input name="reason" maxlength="512" placeholder="Ex. Le montant du PDF est différent" required></label>
+          <div class="actions">
+            <button>Enregistrer la correction</button>
+            <button id="suggestCorrection" class="quiet" type="button" hidden>Proposer une valeur à partir de la pièce</button>
+          </div>
+        </form>
+        <p id="candidate" role="status"></p>
+      </details>
     </section>
-    <section id="fraudPanel" hidden>
+    <section id="fraudPanel" data-view="fraud" tabindex="-1" hidden>
       <h2>Contrôle de fraude</h2>
+      <div id="fraudMetrics" class="metrics"></div>
       <p id="historyStatus"></p>
+      <div class="filters"><label>Règle <select id="fraudRule"></select></label>
+        <label>Décision <select id="fraudStatus"><option value="">Toutes</option><option value="pending">À traiter</option><option value="resolved">Traitées</option></select></label></div>
       <div id="findings"></div>
       <button id="finishFraud" type="button">Terminer le contrôle</button>
       <button id="preparePrivacy" type="button" hidden>Préparer les données protégées</button>
     </section>
-    <section id="privacyPanel" hidden>
+    <section id="privacyPanel" data-view="privacy" tabindex="-1" hidden>
       <h2>Confidentialité</h2>
       <p id="privacyStatus"></p>
-      <pre id="privacyBody"></pre>
+      <div class="columns"><div><h3>Factures du dossier</h3><div id="privateSummary"></div></div>
+        <div><h3>Données préparées</h3><dl id="protectedSummary"></dl></div></div>
+      <p>Vérifiez les montants et références pseudonymisées qui serviront à l’analyse.</p>
+      <details><summary>Voir toutes les données préparées</summary><pre id="privacyBody" tabindex="0"></pre></details>
       <button id="approvePrivacy" type="button">Approuver ces données protégées</button>
     </section>
-    <section id="analysisPanel" hidden>
+    <section id="analysisPanel" data-view="analysis" tabindex="-1" hidden>
       <h2>Analyse par modèle</h2>
-      <p id="analysisStatus"></p>
+      <p id="analysisStatus"></p><dl id="analysisSummary"></dl>
       <form id="prepareAnalysis">
         <label>Mode <select name="mode"><option value="local">Ollama local</option><option value="cloud">Groq distant</option></select></label>
         <button>Préparer la requête</button>
       </form>
-      <pre id="analysisBody" hidden></pre>
+      <details id="analysisEnvelope" hidden><summary>Voir la requête exacte et son empreinte</summary>
+        <p id="analysisDigest" class="muted"></p><pre id="analysisBody" tabindex="0"></pre>
+      </details>
       <form id="approveAnalysis" hidden>
-        <fieldset>
+        <details><summary>Choisir les identifiants à réafficher dans Excel (facultatif)</summary><fieldset>
           <legend>Champs à restaurer localement dans le classeur</legend>
           <label><input type="checkbox" name="restore" value="reference"> Référence de facture</label>
           <label><input type="checkbox" name="restore" value="supplier_name"> Nom du fournisseur</label>
           <label><input type="checkbox" name="restore" value="customer_name"> Nom du client facturé</label>
           <label><input type="checkbox" name="restore" value="supplier_fiscal_ids"> Identifiants fiscaux du fournisseur</label>
           <label><input type="checkbox" name="restore" value="customer_fiscal_ids"> Identifiants fiscaux du client facturé</label>
-        </fieldset>
+        </fieldset></details>
         <button>Approuver cette requête</button>
       </form>
       <button id="runAnalysis" type="button" hidden>Envoyer la requête approuvée</button>
       <button id="recoverAnalysis" type="button" hidden>Récupérer un envoi expiré</button>
       <button id="prepareWorkbook" type="button" hidden>Préparer le classeur</button>
     </section>
-    <section id="workbookPanel" hidden>
+    <section id="reportDirectory" data-view="reports" hidden>
+      <h1>Rapports comptables</h1><div id="reportDirectoryList"></div>
+    </section>
+    <section id="workbookPanel" data-view="reports" tabindex="-1" hidden>
       <h2>Rapport comptable</h2>
-      <p id="workbookDigest"></p>
+      <p id="workbookSummary"></p>
+      <details><summary>Empreinte du classeur</summary><p id="workbookDigest"></p></details>
+      <div id="reportMetrics" class="metrics"></div>
       <div id="workbookSheets"></div>
       <div class="actions">
         <button id="approveWorkbook" type="button" hidden>Approuver le classeur</button>
@@ -155,6 +290,9 @@
         <button id="downloadWorkbook" type="button" hidden>Télécharger le classeur Excel</button>
       </div>
     </section>
-  </main>
+      </main>
+    </div>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
 </body>
 </html>

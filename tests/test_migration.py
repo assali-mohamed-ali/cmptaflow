@@ -35,7 +35,7 @@ class MigrationTests(unittest.TestCase):
             migrated = Workflow(path, key)
             migrated.prepare_privacy(token, case, expected_version=version)
             with closing(sqlite3.connect(path)) as db:
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
                 self.assertEqual(db.execute("SELECT body FROM documents ORDER BY rowid").fetchall(), original)
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM audit").fetchone()[0], before + 2)
                 ciphertext = db.execute("SELECT body FROM local_identity_maps").fetchone()[0]

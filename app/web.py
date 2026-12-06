@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+from urllib.parse import parse_qs, unquote
 from urllib.request import ProxyHandler, build_opener
 from socketserver import ThreadingMixIn
 from wsgiref.simple_server import WSGIServer, make_server
@@ -62,6 +63,8 @@ def _token(environ):
 
 def _api(workflow, environ, method, path):
     token = _token(environ)
+    if method == "GET" and path == "/api/profile":
+        return workflow.profile(token)
     if path == "/api/companies":
         if method == "GET":
             return workflow.list_companies(token)
@@ -84,6 +87,13 @@ def _api(workflow, environ, method, path):
     case_id, action = case_match.groups()
     if method == "GET" and action is None:
         return workflow.snapshot(token, case_id)
+    if method == "POST" and action == "instruction":
+        payload = _json_body(environ, "expected_version", "request")
+        snapshot = workflow.snapshot(token, case_id)
+        if snapshot["version"] != payload["expected_version"] or snapshot["state"] not in ("intake", "review"):
+            raise Conflict("Refresh the dossier before clarifying the instruction")
+        intent = assess_intake(payload["request"], snapshot["period"])
+        return {"version": workflow.clarify(token, case_id, intent=intent, **payload)}
     if method == "GET" and action == "plan":
         snapshot = workflow.snapshot(token, case_id)
         return {"plan": snapshot["plan"], "tools": [asdict(tool) for tool in TOOLS.values()]}
@@ -95,6 +105,12 @@ def _api(workflow, environ, method, path):
         return workflow.audit(token, case_id)
     if method == "GET" and action == "fraud":
         return workflow.fraud_report(token, case_id)
+    if method == "GET" and action == "fraud/comparison":
+        params = parse_qs(environ.get("QUERY_STRING", ""), max_num_fields=3)
+        finding_ids = params.get("finding", [])
+        if len(finding_ids) != 1 or len(finding_ids[0]) > 150:
+            raise ValueError("Select one finding")
+        return workflow.fraud_comparison(token, case_id, finding_ids[0])
     if method == "GET" and action == "privacy":
         return workflow.privacy_preview(token, case_id)
     if method == "GET" and action == "analysis":
@@ -119,8 +135,12 @@ def _api(workflow, environ, method, path):
         selected = None
         if environ.get("HTTP_X_AGENT_ROUTING") != "0":
             selected = choose_parser(kind, kind)
-        invoice_id = workflow.upload_document(token, case_id, expected_version=version, body=body, role=role, kind=kind)
-        return {"id": invoice_id, "agent_tool": selected}
+        header = environ.get("HTTP_X_DOCUMENT_NAME")
+        invoice_id = workflow.upload_document(
+            token, case_id, expected_version=version, body=body, role=role, kind=kind,
+            filename=unquote(header, errors="strict") if header is not None else None,
+        )
+        return {"id": invoice_id, "agent_tool": selected, "format": detected, "bytes": len(body)}
     if method == "POST" and action == "verify":
         payload = _json_body(environ, "expected_version")
         return {"version": workflow.complete_verification(token, case_id, **payload)}
@@ -226,9 +246,9 @@ def make_app(workflow):
             elif method == "GET" and path == "/":
                 body = (ASSETS / "index.html").read_bytes()
                 content_type = "text/html; charset=utf-8"
-            elif method == "GET" and path == "/workspace.js":
-                body = (ASSETS / "workspace.js").read_bytes()
-                content_type = "text/javascript; charset=utf-8"
+            elif method == "GET" and path in ("/workspace.js", "/workspace-ui.js", "/workspace.css"):
+                body = (ASSETS / path[1:]).read_bytes()
+                content_type = ("text/css" if path.endswith(".css") else "text/javascript") + "; charset=utf-8"
             else:
                 result = _api(workflow, environ, method, path)
                 if isinstance(result, bytes):
@@ -255,7 +275,7 @@ def make_app(workflow):
         start_response(status, [
             ("Content-Type", content_type), ("Content-Length", str(len(body))),
             ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
-            ("Content-Security-Policy", "default-src 'none'; connect-src 'self'; img-src blob:; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"),
+            ("Content-Security-Policy", "default-src 'none'; connect-src 'self'; img-src blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"),
             *download,
         ])
         return [body]
