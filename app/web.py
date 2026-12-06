@@ -49,9 +49,9 @@ def _body(environ, limit):
     return environ["wsgi.input"].read(size)
 
 
-def _json_body(environ, *fields, limit=8192):
+def _json_body(environ, *fields, limit=8192, optional=()):
     value = json.loads(_body(environ, limit))
-    if type(value) is not dict or value.keys() != set(fields):
+    if type(value) is not dict or not set(fields) <= value.keys() <= set(fields) | set(optional):
         raise ValueError("Unexpected or missing request fields")
     return value
 
@@ -271,7 +271,7 @@ def _api(workflow, environ, method, path):
         payload = _json_body(environ, "expected_version", "digest")
         return {"version": workflow.approve_privacy(token, case_id, **payload)}
     if method == "POST" and action == "analysis":
-        payload = _json_body(environ, "expected_version", "mode")
+        payload = _json_body(environ, "expected_version", "mode", optional=("pseudonymize",))
         return {"version": workflow.prepare_analysis(token, case_id, **payload)}
     if method == "POST" and action == "analysis/approve":
         payload = _json_body(environ, "expected_version", "digest", "restore_fields")

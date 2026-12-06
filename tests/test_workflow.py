@@ -748,3 +748,44 @@ class WorkflowTests(unittest.TestCase):
             self.workflow.import_reference_history(self.other,self.case,expected_version=result["version"],body=body)
         with self.assertRaises(ValueError):
             self.workflow.import_reference_history(self.reviewer,self.case,expected_version=result["version"],body=b'{}')
+
+    def test_local_privacy_opt_out_keeps_cloud_protected_and_requires_exact_approval(self):
+        version = self.privacy_approved()
+        with self.assertRaises(ValueError):
+            self.workflow.prepare_analysis(self.reviewer, self.case, expected_version=version,
+                                           mode="cloud", pseudonymize=False)
+        version = self.workflow.prepare_analysis(self.reviewer, self.case, expected_version=version,
+                                                mode="local", pseudonymize=False)
+        preview = self.workflow.analysis_preview(self.reviewer, self.case)
+        self.assertFalse(preview["pseudonymized"])
+        data = json.loads(json.loads(preview["body"])["messages"][1]["content"])
+        self.assertEqual(len(data["local_identity_context"]), 2)
+        self.assertEqual(set(data["local_identity_context"][0]),
+                         {"invoice_token", "reference", "supplier_name", "customer_name"})
+        with patch("app.model_dispatch.send") as transport:
+            with self.assertRaises(Conflict):
+                self.workflow.run_analysis(self.reviewer, self.case, expected_version=version)
+            transport.assert_not_called()
+        version = self.workflow.approve_analysis(self.reviewer, self.case, expected_version=version,
+                                                digest=preview["digest"], restore_references=True)
+        with patch("app.model_dispatch.send", return_value=oracle_reply(preview["body"])) as transport:
+            with self.assertRaises(Conflict):
+                self.workflow.run_analysis(self.reviewer, self.case, expected_version=version, expected_mode="cloud")
+            transport.assert_not_called()
+            self.assertEqual(self.workflow.run_analysis(self.reviewer, self.case, expected_version=version),
+                             "analysis_validated")
+            self.assertEqual(transport.call_args.args[0], "local")
+        version = self.workflow.snapshot(self.reviewer, self.case)["version"]
+        self.workflow.prepare_workbook(self.reviewer, self.case, expected_version=version)
+
+    def test_cloud_transport_refuses_direct_identity_context_before_network(self):
+        from app import model_dispatch
+        version = self.privacy_approved()
+        self.workflow.prepare_analysis(self.reviewer, self.case, expected_version=version,
+                                       mode="local", pseudonymize=False)
+        preview = self.workflow.analysis_preview(self.reviewer, self.case)
+        with patch("app.model_dispatch.build_opener") as opener:
+            with self.assertRaises(ValueError):
+                model_dispatch.send("cloud", body=preview["body"].encode(), model="qwen2.5:7b",
+                                    timeout=1, api_key="synthetic")
+            opener.assert_not_called()

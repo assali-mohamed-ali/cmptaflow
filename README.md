@@ -180,3 +180,9 @@ Import a fictitious, accountant-approved reference JSON in the document workspac
 ```
 
 These values are examples, not Tunisia-wide legal thresholds. Omit policy fields when no verified reference exists. Only provide an approved-supplier register when it is intended to be complete. Other schemas are rejected rather than guessed. The original official `historique_reference.json` must be mapped to this contract after inspecting its actual structure. The engine does not infer a fictitious sale from a related party or invoice alone.
+
+### Adaptive confidentiality policy (HV2)
+
+Ollama local analysis defaults to pseudonymized, minimal data. An expert may explicitly disable pseudonymization for the pinned local model `qwen2.5:7b`. The exact request then adds only invoice references and supplier/customer names for included invoices; original documents, bank accounts, fiscal IDs and addresses are not sent as dedicated fields. Internal evidence/accounting tokens and encrypted local mappings are retained for validation and export. The local transport uses the fixed loopback endpoint, no proxy and no redirects. This assumes the operator runs the trusted local model without remote forwarding or telemetry.
+
+Groq always requires pseudonymization. The server rejects a cloud request with direct identity context, verifies its permitted envelope and requires exact digest-bound approval before dispatch. The same independent accounting validation and final workbook approval apply to both routes. A retry requires a fresh request and fresh approval.

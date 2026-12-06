@@ -1210,8 +1210,10 @@ class Workflow:
             raise Conflict("The exact model request no longer matches its digest")
         return body
 
-    def prepare_analysis(self, token, case_id, *, expected_version, mode):
+    def prepare_analysis(self, token, case_id, *, expected_version, mode, pseudonymize=True):
         mode = AnalysisMode(mode)
+        if type(pseudonymize) is not bool or (mode == AnalysisMode.CLOUD and not pseudonymize):
+            raise ValueError("La pseudonymisation est obligatoire pour le cloud.")
         with self._transaction(write=True) as db:
             session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=(
@@ -1224,6 +1226,7 @@ class Workflow:
                 raise Conflict("The case has already used its controlled retry")
             body, model, timeout = model_dispatch.make_request(
                 mode, model_dispatch.load_config(), expected, findings, (record.invoice for record in records),
+                pseudonymize=pseudonymize,
             )
             digest = _digest(body)
             encrypted = self._seal(body, case["client_id"], "analysis-request", case_id, draft["version"], attempt)
@@ -1233,6 +1236,8 @@ class Workflow:
                 (case_id, draft["version"], attempt, mode, model_dispatch.DESTINATIONS[mode], model,
                  timeout, digest, encrypted),
             )
+            if not pseudonymize:
+                self._audit(db, case_id, session, case["version"] + 1, "analysis.local_identities", str(attempt), digest)
             return self._change(db, case, session, "analysis_review", "analysis.prepared", str(attempt), digest)
 
     def analysis_preview(self, token, case_id):
@@ -1247,6 +1252,7 @@ class Workflow:
                 "version": case["version"], "attempt": row["attempt"], "mode": row["mode"],
                 "destination": row["destination"], "model": row["model"], "digest": row["digest"],
                 "body": self._attempt_request(case, row).decode("ascii"),
+                "pseudonymized": model_dispatch.request_uses_pseudonyms(self._attempt_request(case, row)),
                 "response_digest": row["response_digest"], "can_retry": row["attempt"] < 2,
             }
 
@@ -1304,13 +1310,25 @@ class Workflow:
             ).fetchone()
             if not agreement or not projection_agreement:
                 raise Conflict("Matching privacy and exact request approvals are required")
-            if mode == AnalysisMode.CLOUD:
+            pseudonymized = model_dispatch.request_uses_pseudonyms(body)
+            if not pseudonymized:
+                if mode != AnalysisMode.LOCAL:
+                    raise Conflict("Unprotected identities cannot be dispatched to the cloud")
+                policy = db.execute(
+                    """SELECT 1 FROM audit WHERE case_id=? AND event='analysis.local_identities'
+                       AND digest=? AND subject=?""", (case_id, row["digest"], str(row["attempt"])),
+                ).fetchone()
+                if not policy:
+                    raise Conflict("The local identity policy was not explicitly selected")
+            if mode == AnalysisMode.CLOUD or not pseudonymized:
                 rebuilt, configured_model, configured_timeout = model_dispatch.make_request(
                     mode, model_dispatch.load_config(), expected, findings, (record.invoice for record in records),
+                    pseudonymize=pseudonymized,
                 )
                 if rebuilt != body or row["model"] != configured_model or row["timeout"] != configured_timeout:
-                    raise Conflict("The approved cloud envelope no longer matches the permitted schema and settings")
-            privacy._scan(body, (value for record in records for value in privacy._values(record.invoice)))
+                    raise Conflict("The approved envelope no longer matches the permitted schema and settings")
+            if pseudonymized:
+                privacy._scan(body, (value for record in records for value in privacy._values(record.invoice)))
             deadline = time() + row["timeout"] + 5
             db.execute(
                 "UPDATE analysis_attempts SET deadline = ? WHERE case_id = ? AND projection_version = ? AND attempt = ?",
