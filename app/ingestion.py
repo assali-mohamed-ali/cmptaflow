@@ -14,7 +14,7 @@ from app.contracts import (
 MAX_JSON_BYTES = 1024 * 1024
 MAX_LINES = 200
 MAX_TEXT = 512
-DECIMAL_PATTERN = re.compile(r"[0-9]{1,12}(?:\.[0-9]{1,6})?")
+DECIMAL_PATTERN = re.compile(r"-?[0-9]{1,12}(?:\.[0-9]{1,6})?")
 CASE_PERIOD = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 REQUIRED = (Direction.PURCHASE, Direction.SALE)
 

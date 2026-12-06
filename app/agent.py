@@ -25,7 +25,7 @@ from app.workflow import AccessDenied, Conflict
 
 
 MAX_ACTIONS = 14
-PARSERS = {"json": "parse_json", "xml": "parse_xml", "pdf": "extract_pdf", "image": "extract_image"}
+PARSERS = {"json": "parse_json", "xml": "parse_xml", "pdf": "extract_pdf", "image": "extract_image", "xlsx": "read_xlsx"}
 
 
 class Decision(BaseModel):

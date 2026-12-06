@@ -18,7 +18,7 @@ from defusedxml.common import DefusedXmlException
 from PIL import Image, ImageOps, UnidentifiedImageError
 import pymupdf
 
-from app import arabic_amounts, document_adapters
+from app import arabic_amounts, document_adapters, french_intake
 from app.contracts import Observation, Source
 from app.ingestion import IntakeError, MAX_JSON_BYTES, MAX_LINES, ingest_json
 
@@ -342,7 +342,7 @@ def visible_value(field, raw):
         elif re.fullmatch(r"[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]{1,6}", value):
             value = value.replace(",", "")
         value = value.replace(",", ".")
-        return value if re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", value) else None
+        return value if re.fullmatch(r"-?[0-9]{1,12}(?:\.[0-9]{1,6})?", value) else None
     if field == "/issued_on":
         translated = value.translate(ARABIC_NUMERALS)
         if match := re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", translated):
@@ -423,21 +423,49 @@ def ingest_document(body, kind, **scope):
     detected = "image" if detected in ("png", "jpeg") else detected
     if kind != detected:
         raise IntakeError("The uploaded bytes do not match the selected format")
+    if not 0 < len(body) <= MAX_DOCUMENT_BYTES:
+        raise IntakeError("Upload a document of at most 5 MiB")
     if kind == "json":
-        return ingest_json(body, **scope), None
+        try:
+            return ingest_json(body, **scope), None
+        except IntakeError:
+            snapshot = french_intake.from_json(body, **scope)
+            return decode(snapshot, **scope), snapshot
     if kind == "xml":
         try:
             invoice = document_adapters.ingest_document(body, **scope)
         except IntakeError:
             # The namespaced ComptaFlow demo format retains its own labels.
-            snapshot = extract(body, kind)
+            try:
+                snapshot = extract(body, kind)
+            except IntakeError:
+                # French <Facture> and <Invoice> dialects from the challenge set.
+                snapshot = french_intake.from_xml(body, **scope)
             return decode(snapshot, **scope), snapshot
         try:
             preview = body.decode("utf-8-sig")
         except UnicodeError as error:
             raise IntakeError("XML review requires UTF-8 text") from error
         return invoice, {"method": "xml-profile", "kind": kind, "role": scope["expected_role"], "source": preview}
-    snapshot = extract(body, kind)
+    if kind == "xlsx":
+        snapshot = french_intake.from_xlsx(body, **scope)
+        return decode(snapshot, **scope), snapshot
+    if kind == "pdf":
+        rows, pages = _pdf_rows(body)
+    elif kind == "image":
+        png, width, height = _image_page(body)
+        first = _ocr(png, width, height, 1)
+        rows, pages = _recover_ocr(png, width, height, 1, first), 1
+    else:
+        raise IntakeError("Choose a supported file type")
+    try:
+        snapshot = _extract_rows(rows) | {"kind": kind, "pages": pages}
+    except IntakeError:
+        snapshot = french_intake.from_rows(
+            rows, expected_role=scope.get("expected_role"),
+            method="ocr" if kind == "image" else "pdf", kind=kind,
+        )
+        snapshot["pages"] = pages
     return decode(snapshot, **scope), snapshot
 
 

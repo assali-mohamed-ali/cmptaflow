@@ -26,7 +26,7 @@ let liveBusy = false;
 let liveCase = null;
 const liveToolNames = {
   select_parser: "Sélection de l’outil", parse_json: "Parseur JSON", parse_xml: "Parseur XML",
-  extract_pdf: "Extraction PDF", extract_image: "OCR image", complete_verification: "Vérification des factures",
+  extract_pdf: "Extraction PDF", extract_image: "OCR image", read_xlsx: "Lecture Excel", complete_verification: "Vérification des factures",
   screen_fraud: "Contrôle des anomalies", complete_fraud_review: "Décisions sur les anomalies",
   prepare_privacy: "Protection des données", prepare_analysis: "Préparation de la requête",
   dispatch_local_analysis: "Analyse locale", generate_workbook: "Génération du classeur",
@@ -42,6 +42,7 @@ const liveToolNames = {
 const toolDetails = {
   parse_json: "Format JSON détecté", parse_xml: "Format XML détecté",
   extract_pdf: "Signature PDF reconnue", extract_image: "Image PNG ou JPEG reconnue",
+  read_xlsx: "Classeur XLSX reconnu",
   screen_fraud: "Factures vérifiées : contrôler les anomalies",
   prepare_privacy: "Contrôle terminé : minimiser et protéger les données",
   prepare_analysis: "Projection approuvée : préparer la requête",

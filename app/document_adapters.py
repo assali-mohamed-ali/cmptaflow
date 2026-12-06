@@ -63,7 +63,9 @@ def _format(data):
         return "json"
     if text.startswith(b"<"):
         return "xml"
-    raise IntakeError("Supported sources are JSON, XML, PDF, PNG, and JPEG")
+    if data.startswith(b"PK\x03\x04") and b"xl/workbook.xml" in data:
+        return "xlsx"
+    raise IntakeError("Supported sources are JSON, XML, PDF, PNG, JPEG, and XLSX")
 
 
 def _run(args, *, timeout=15):

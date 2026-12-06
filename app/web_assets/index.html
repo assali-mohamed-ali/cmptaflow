@@ -95,10 +95,10 @@
         <fieldset>
           <legend>Factures à importer (facultatif)</legend>
           <div class="columns">
-            <label class="mission-folder">Factures reçues · Achats<input id="draftPurchase" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple><small id="purchaseCount" class="simple-only">Choisir le dossier Achats</small></label>
-            <label class="mission-folder">Factures émises · Ventes<input id="draftSale" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple><small id="saleCount" class="simple-only">Choisir le dossier Ventes</small></label>
+            <label class="mission-folder">Factures reçues · Achats<input id="draftPurchase" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="purchaseCount" class="simple-only">Choisir le dossier Achats</small></label>
+            <label class="mission-folder">Factures émises · Ventes<input id="draftSale" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="saleCount" class="simple-only">Choisir le dossier Ventes</small></label>
           </div>
-          <p class="help">PDF, images, JSON et XML. Vous pouvez aussi ajouter des pièces ensuite.</p>
+          <p class="help">PDF, images, JSON, XML et classeurs Excel. Vous pouvez aussi ajouter des pièces ensuite.</p>
           <button id="fileMode" class="quiet simple-only" type="button">Choisir des fichiers plutôt que des dossiers</button>
         </fieldset>
         <div>
@@ -178,8 +178,8 @@
             <small>Achats si votre société a reçu les factures. Ventes si elle les a émises.</small>
           </label>
           <label id="dropZone" class="drop-zone">Déposez des fichiers ici ou choisissez-les
-            <input name="file" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple required>
-            <small>PDF, photo JPG ou PNG, XML ou JSON. Sélectionnez plusieurs fichiers du même type si besoin.</small>
+            <input name="file" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple required>
+            <small>PDF, photo JPG ou PNG, XML, JSON ou classeur Excel. Sélectionnez plusieurs fichiers du même type si besoin.</small>
           </label>
         </div>
         <button>Importer les factures</button>
