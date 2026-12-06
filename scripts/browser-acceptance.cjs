@@ -10,7 +10,7 @@ async function main() {
     page.setDefaultTimeout(55000);
     page.on("pageerror", error => console.error("Workspace JS:", error));
     await page.goto(process.env.DEMO_URL);
-    await page.locator("#token").fill(process.env.DEMO_REVIEWER);
+    await page.locator("#token").fill(process.env.DEMO_EXPERT);
     await page.locator("#login button:not(#logout)").click();
     await page.locator("#companyForm input").fill("Société de validation");
     await page.locator("#companyForm button").click();
@@ -100,6 +100,7 @@ async function main() {
     await page.locator("#downloadWorkbook").click();
     await (await downloading).saveAs(path.resolve(process.env.DEMO_SCRATCH, "agent-rehearsal.xlsx"));
     await stage("released");
+    const reportCase = await page.locator("#caseList").inputValue();
     console.log("PASS A/D: real Ollama classification, routing, missing-document pause and approved accounting download");
 
     await create("Vérifie les informations de cette facture.");
@@ -139,6 +140,38 @@ async function main() {
     assert.equal(await page.locator("#privacyPanel").isVisible(), false);
     assert.equal(await page.locator("#workbookPanel").isVisible(), false);
     console.log("PASS C: fraud-only request reached expert fraud review without inference dispatch or workbook");
+
+    await page.locator("#companyForm input").fill("Société de contrôle des formats");
+    await page.locator("#companyForm button").click();
+    await page.locator("#companyList option").nth(2).waitFor({state: "attached"});
+    await create("Vérifie les informations de cette facture.");
+    for (const [role, directory, fixtureName, parser] of [
+      ["purchase", ".", "fixtures/purchase-invoice.json", "parse_json"],
+      ["purchase", ".", "fixtures/purchase-invoice-cf.xml", "parse_xml"],
+      ["sale", ".", "fixtures/ubl-invoice.xml", "parse_xml"],
+      ["sale", ".", "fixtures/cii-invoice.xml", "parse_xml"],
+      ["purchase", process.env.DEMO_FIXTURES, "native-purchase.pdf", "extract_pdf"],
+      ["purchase", process.env.DEMO_FIXTURES, "scan-purchase.pdf", "extract_pdf"],
+      ["purchase", process.env.DEMO_FIXTURES, "image-purchase.png", "extract_image"],
+      ["sale", process.env.DEMO_FIXTURES, "image-sale.jpg", "extract_image"],
+    ]) {
+      await upload(role, path.resolve(directory, fixtureName), parser);
+    }
+    assert.equal(await page.locator(".invoice").count(), 8);
+    const independent = await browser.newPage();
+    await independent.goto(process.env.DEMO_URL);
+    await independent.locator("#token").fill(process.env.DEMO_OTHER_EXPERT);
+    await independent.locator("#login button:not(#logout)").click();
+    await independent.locator("#intake").waitFor();
+    assert.equal(await independent.locator("#caseList option").count(), 1);
+    for (const path of [`/api/cases/${reportCase}`, `/api/cases/${reportCase}/workbook/download`]) {
+      const denied = await independent.request.get(new URL(path, process.env.DEMO_URL).href, {
+        headers: {Authorization: "Bearer " + process.env.DEMO_OTHER_EXPERT},
+      });
+      assert.equal(denied.status(), 403);
+    }
+    console.log("PASS E: all eight variants reached review and the other expert could not read or download the report");
+
   } finally {
     await browser.close();
   }

@@ -142,3 +142,16 @@ class AgentTests(unittest.TestCase):
                     self.store.prepare_privacy(self.reviewer, self.case, expected_version=version)
                 with self.assertRaises((Conflict, ValueError)):
                     self.store.download_workbook(self.reviewer, self.case)
+
+    def test_action_budget_pauses_before_an_additional_business_write(self):
+        for version, direction in enumerate(("purchase", "sale"), 1):
+            self.store.upload_json(self.reviewer, self.case, expected_version=version, role=direction,
+                                   body=(FIXTURES / f"{direction}-invoice.json").read_bytes())
+        for invoice in self.store.snapshot(self.reviewer, self.case)["invoices"]:
+            shown = self.store.inspect_invoice(self.reviewer, self.case, invoice["id"])
+            self.store.approve_invoice(self.reviewer, self.case, invoice["id"], expected_version=shown["case_version"],
+                                       revision=shown["invoice"]["revision"], digest=shown["digest"])
+        with patch("app.agent.MAX_ACTIONS", 1):
+            result = self.advance(Agent(self.store, self.select))
+        self.assertEqual(result["error"], "action_limit")
+        self.assertEqual(self.store.snapshot(self.reviewer, self.case)["state"], "verified")

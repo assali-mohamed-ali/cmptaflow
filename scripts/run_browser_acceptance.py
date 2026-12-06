@@ -32,7 +32,8 @@ def main():
         scratch = Path(directory)
         generate(scratch / "fixtures")
         workflow = Workflow(scratch / "acceptance.sqlite", os.urandom(32))
-        reviewer = workflow.provision(workspace="synthetic-demo", actor="synthetic expert")
+        expert = workflow.provision(workspace="synthetic-demo", actor="synthetic expert")
+        other = workflow.provision(workspace="separate-firm", actor="separate expert")
         with make_server("127.0.0.1", 0, make_app(workflow), WorkspaceServer, QuietRequests) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -40,7 +41,7 @@ def main():
                 subprocess.run(
                     ["node", str(Path(__file__).with_name("browser-acceptance.cjs").resolve())],
                     env=os.environ | {
-                        "DEMO_REVIEWER": reviewer, "DEMO_BROWSER": str(args.browser.resolve()),
+                        "DEMO_EXPERT": expert, "DEMO_OTHER_EXPERT": other, "DEMO_BROWSER": str(args.browser.resolve()),
                         "DEMO_URL": f"http://127.0.0.1:{server.server_port}",
                         "DEMO_SCRATCH": directory, "DEMO_FIXTURES": str(scratch / "fixtures"),
                     },
