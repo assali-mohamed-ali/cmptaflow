@@ -92,7 +92,7 @@ async function refreshLive() {
     const events = await api("/api/cases/" + id + "/activity?after=" + liveCursor);
     if (liveCase !== id) return;
     const visible = events.filter(e => e.event.startsWith("agent.") || [
-      "case.created", "document.uploaded", "invoice.approved", "invoice.corrected",
+      "case.created", "document.uploaded", "invoice.approved", "invoice.corrected", "intake.registered", "intake.started", "intake.failed", "intake.excluded",
       "fraud.screened", "fraud.disposition", "privacy.tokenized", "privacy.approved",
       "analysis.approved", "workbook.approved", "workbook.released", "workbook.downloaded"
     ].includes(e.event));
@@ -606,7 +606,7 @@ async function refreshCompanies(companyId) {
 }
 
 async function coordinate({automatic = false} = {}) {
-  if (!selectedCase || (automatic && (byId("pauseAssistant").checked || byId("deterministicMode").checked))) return;
+  if (!selectedCase || intakeBusy || unresolvedIntake(selectedCase).length || (automatic && (byId("pauseAssistant").checked || byId("deterministicMode").checked))) return;
   const id = selectedCase.id;
   if (coordinatorRun) {
     await coordinatorRun.catch(() => {});
@@ -775,7 +775,7 @@ async function openCase(id) {
   guideCase(item, remaining);
   byId("finishReview").hidden = !reviewer || item.state !== "review";
   byId("startScreening").hidden = !reviewer || item.state !== "verified" || item.assessed_intent === "invoice_review";
-  byId("finishReview").disabled = item.missing_roles.length > 0 || item.invoices.some((invoice) => !invoice.verified);
+  byId("finishReview").disabled = unresolvedIntake(item).length > 0 || item.missing_roles.length > 0 || item.invoices.some((invoice) => !invoice.verified);
   byId("showAudit").hidden = !reviewer;
   byId("documentsPage").hidden = false;
   byId("auditPage").hidden = false;
@@ -815,37 +815,94 @@ async function refreshCases(id) {
   if (id) await openCase(id);
 }
 
-function canSelectInvoices() {
-  return selectedCase?.role === "expert_comptable" && selectedCase.state === "review";
+let intakeBusy = false;
+const unresolvedIntake = item => (item?.intake_files || []).filter(file => ["pending","failed"].includes(file.status));
+
+function renderExtractionSummary() {
+  const item = selectedCase;
+  if (!item) return;
+  const files = item.intake_files || [];
+  const unresolved = unresolvedIntake(item);
+  const excluded = files.filter(file => file.status === "excluded");
+  const tracked = new Set(files.filter(file => file.status === "extracted").map(file => file.invoice_id));
+  const total = files.length + item.invoices.filter(invoice => !tracked.has(invoice.id)).length;
+  const uncertain = item.invoices.filter(invoice => invoice.uncertain_fields > 0).length;
+  const remaining = item.invoices.filter(invoice => !invoice.verified).length;
+  const editable = ["intake","review"].includes(item.state) && item.role === "expert_comptable";
+  const summary = byId("extractionSummary");
+  summary.hidden = !total && !intakeBusy;
+  byId("extractionHeading").textContent = intakeBusy ? "Extraction en cours" : "Bilan de l’extraction";
+  byId("extractionCounts").textContent = total + " fichier(s) · " + item.invoices.length + " extrait(s) · " + uncertain + " avec champs à vérifier · " + files.filter(file=>file.status==="failed").length + " échec(s) · " + files.filter(file=>file.status==="pending").length + " en attente · " + excluded.length + " exclu(s)";
+  const issues = byId("extractionIssues");
+  issues.replaceChildren();
+  for (const file of [...unresolved,...excluded]) {
+    const article = element("article",null,"extraction-issue");
+    article.dataset.intakeId = file.id;
+    article.dataset.status = file.status;
+    article.append(element("strong",file.filename),element("small", (file.role === "purchase" ? "Achat" : "Vente") + " · " + (file.format || file.filename.split(".").at(-1) || "Format inconnu").toUpperCase()));
+    article.append(element("p",file.reason || (file.status==="pending" ? "Extraction interrompue ou fichier non encore traité." : "Fichier non extrait.")));
+    if(file.status==="excluded") article.append(element("p","Exclu par l’expert : "+file.decision_reason,"muted"));
+    const actions=element("div",null,"extraction-actions");
+    const path="/api/cases/"+item.id+"/intake/"+file.id;
+    if(file.has_source) actions.append(control("Pièce originale",async()=>{
+      const result=await fetch(path+"/source",{headers:{Authorization:"Bearer "+token}});
+      if(!result.ok) throw new Error("La pièce originale est indisponible.");
+      const url=URL.createObjectURL(await result.blob());
+      const link=document.createElement("a"); link.href=url;link.download=file.filename;link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }));
+    if(editable && file.status!=="excluded"){
+      if(file.has_source) {
+        const retry=control("Réessayer",()=>resolveIntake(item,file));
+        retry.disabled=intakeBusy; actions.append(retry);
+      }
+      const replace=element("label","Remplacer","intake-replace");
+      const input=document.createElement("input");input.type="file";input.accept=".pdf,.jpg,.jpeg,.png,.json,.xml,.xlsx";
+      input.setAttribute("aria-label","Remplacer "+file.filename);input.disabled=intakeBusy;
+      input.addEventListener("change",run(async()=>{if(input.files[0])await resolveIntake(item,file,input.files[0]);}));
+      replace.append(input);actions.append(replace);
+      const details=element("details",null,"intake-exclude");
+      details.append(element("summary","Exclure"));
+      const form=document.createElement("form");
+      const reason=document.createElement("input");reason.required=true;reason.maxLength=512;reason.placeholder="Motif de l’exclusion";reason.setAttribute("aria-label","Motif de l’exclusion de "+file.filename);
+      const submit=element("button","Confirmer l’exclusion");submit.type="submit";submit.disabled=intakeBusy;
+      form.append(reason,submit);
+      form.addEventListener("submit",run(async()=>{
+        if(intakeBusy || selectedCase?.id!==item.id) return;
+        intakeBusy=true;submit.disabled=true;
+        try{
+          await api(path+"/exclude","POST",{expected_version:selectedCase.version,reason:reason.value});
+          await refreshCases(item.id);
+        }finally{intakeBusy=false;renderExtractionSummary();}
+        if(selectedCase?.id===item.id&&!unresolvedIntake(selectedCase).length&&!selectedCase.invoices.some(invoice=>!invoice.verified))await coordinate({automatic:true});
+      }));
+      details.append(form);actions.append(details);
+    }
+    article.append(actions);issues.append(article);
+  }
+  const button=byId("startVerification");
+  button.hidden=!editable||!remaining;
+  button.disabled=intakeBusy||unresolved.length>0;
+  button.textContent=item.invoices.some(invoice=>invoice.verified)?"Reprendre la vérification":"Commencer la vérification";
+  byId("verificationHint").textContent=intakeBusy?"L’agent analyse les fichiers.":unresolved.length?"Résolvez ou excluez les fichiers non extraits avant de continuer.":remaining?remaining+" facture(s) restante(s) à vérifier.":item.invoices.length?"Toutes les factures extraites ont été vérifiées.":"Aucune facture exploitable.";
 }
-function selectableBoxes() {
-  return Array.from(byId("invoices").querySelectorAll("input.invoice-validate:not(:disabled)"));
-}
-function updateInvoiceSelection() {
-  const boxes = selectableBoxes();
-  const checked = boxes.filter(box => box.checked).length;
-  byId("invoiceSelection").hidden = !canSelectInvoices() || !boxes.length;
-  byId("selectionCount").textContent = checked + " sélectionnée(s)";
-  byId("validateSelected").disabled = !checked;
-  byId("selectAllInvoices").textContent = boxes.length && checked === boxes.length
-    ? "Tout désélectionner (page)" : "Tout sélectionner (page)";
-}
-function invoiceSelectionControl(invoice, link) {
-  if (!canSelectInvoices() || invoice.verified) return link;
-  const wrap = element("div", null, "invoice-select-cell");
-  const box = element("input");
-  box.type = "checkbox";
-  box.className = "invoice-validate";
-  box.dataset.invoiceId = invoice.id;
-  box.dataset.revision = String(invoice.revision);
-  box.dataset.digest = invoice.digest;
-  box.setAttribute("aria-label", "Sélectionner " + (invoice.filename || invoice.reference || invoice.id));
-  box.addEventListener("change", updateInvoiceSelection);
-  wrap.append(box, link);
-  return wrap;
+
+async function resolveIntake(item,file,replacement) {
+  if(intakeBusy||selectedCase?.id!==item.id)return;
+  if(replacement&&(!replacement.size||replacement.size>fileLimit))throw new Error("Choisissez un fichier de 1 octet à 5 Mio.");
+  intakeBusy=true;renderExtractionSummary();
+  try {
+    const headers={"X-Case-Version":selectedCase.version,"X-Agent-Routing":byId("deterministicMode").checked?"0":"1"};
+    if(replacement)headers["X-Document-Name"]=encodeURIComponent(replacement.name);
+    await api("/api/cases/"+item.id+"/intake/"+file.id+"/retry","POST",replacement,headers);
+  } finally {
+    try{if(selectedCase?.id===item.id)await refreshCases(item.id);}
+    finally{intakeBusy=false;renderExtractionSummary();}
+  }
 }
 function renderDocuments() {
   if (!selectedCase) return;
+  renderExtractionSummary();
   const query = byId("documentSearch").value.toLocaleLowerCase().trim();
   const status = byId("documentStatus").value;
   const matching = selectedCase.invoices.filter((invoice) =>
@@ -854,7 +911,6 @@ function renderDocuments() {
   const invoices = pageRows("invoices", matching, renderDocuments);
   if (!invoices.length) {
     byId("invoices").replaceChildren(element("p", query || status ? "Aucune facture ne correspond." : "Les factures importées apparaîtront ici.", "muted"));
-    updateInvoiceSelection();
     return;
   }
   const review = fraudReview?.id === selectedCase.id ? fraudReview.data : null;
@@ -865,10 +921,10 @@ function renderDocuments() {
       element("small", [invoice.reference, invoice.id.slice(0,8)].filter(Boolean).join(" · ")),
       element("small", [invoice.direction === "purchase" ? "Achat" : "Vente", invoice.supplier, invoice.issued_on].filter(Boolean).join(" · "))
     );
-    return [invoiceSelectionControl(invoice, summary), invoice.description, money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
+    return [summary, invoice.description, money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
       element("span", invoice.verified ? "Vérifiée" : "À vérifier", "invoice-state")];
   })) : table(["Fichier", "ID", "Description", "Référence", "Fournisseur", "Date", "HT", "TVA", "TTC", "État", "Alertes"], invoices.map((invoice) => [
-    invoiceSelectionControl(invoice, control(invoice.filename || (invoice.verified ? "Consulter la facture" : "Vérifier la facture"), () => openInvoice(invoice.id))),
+    control(invoice.filename || (invoice.verified ? "Consulter la facture" : "Vérifier la facture"), () => openInvoice(invoice.id)),
     invoice.id.slice(0, 8), invoice.description, invoice.reference, invoice.supplier, invoice.issued_on,
     money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
     `Extraite · ${invoice.verified ? "Vérifiée" : "À vérifier"}`,
@@ -880,7 +936,6 @@ function renderDocuments() {
     row.dataset.verified = invoices[index].verified;
   }
   byId("invoices").replaceChildren(grid);
-  updateInvoiceSelection();
 }
 for (const id of ["documentSearch", "documentStatus"]) {
   byId(id).addEventListener("input", () => {
@@ -1034,7 +1089,8 @@ function invalidateReview() {
 }
 
 async function openInvoice(id) {
-  if (invoiceQueue && (invoiceQueue.caseId !== selectedCase?.id || invoiceQueue.ids[0] !== id)) invoiceQueue = null;
+  if (selectedCase.state === "review" && (intakeBusy || unresolvedIntake(selectedCase).length)) throw new Error("Résolvez les fichiers non extraits avant de vérifier les factures.");
+  if (invoiceQueue && invoiceQueue.caseId !== selectedCase?.id) invoiceQueue = null;
   invalidateReview();
   const generation = caseLoad;
   const dossier = selectedCase.id;
@@ -1057,7 +1113,7 @@ async function openInvoice(id) {
   byId("approve").textContent = "Confirmer cette facture";
   byId("approvalHint").textContent = "Comparez les valeurs avec la pièce originale.";
   byId("queueHint").hidden = !invoiceQueue;
-  byId("queueHint").textContent = invoiceQueue ? "Sélection · " + invoiceQueue.ids.length + " facture(s) restante(s). Vérifiez la pièce puis confirmez cette facture." : "";
+  byId("queueHint").textContent = invoiceQueue ? invoiceQueue.ids.length + " facture(s) restante(s) · Vérifiez la pièce puis confirmez." : "";
   const uncertain = review.invoice.evidence.filter(link =>
     ["missing", "uncertain"].includes(link.status) && fieldLabel(link.field));
   byId("uncertainCount").textContent = uncertain.length + " champ(s) à vérifier";
@@ -1722,8 +1778,7 @@ byId("create").addEventListener("submit", run(async (event) => {
       byId("reviewIntake").open = false;
       byId("liveState").textContent = "Extraction des documents en cours";
     }
-    if (await importFiles(selectedCase, uploads)) await refreshCases(item.id);
-    else if (simpleMode) byId("reviewIntake").open = true;
+    if (!await importFiles(selectedCase, uploads) && simpleMode) byId("reviewIntake").open = true;
   }
   byId("agentForm").elements.provider.value = byId("initialProvider").value;
   await coordinate({automatic: true});
@@ -1754,29 +1809,48 @@ dropZone.addEventListener("drop", (event) => {
 });
 
 async function importFiles(item, uploads) {
-  const entries = uploadQueue(uploads.map(({file}) => file));
-  let version = item.version;
-  let accepted = false;
-  for (const [index, {file, role}] of uploads.entries()) {
-    const entry = entries[index];
-    const direction = role === "purchase" ? "Achat" : "Vente";
-    entry.textContent = `${file.name} · ${direction} · ${fileSize(file)} · Extraction en cours…`;
-    try {
-      if (!file.size || file.size > fileLimit) throw new Error("Choisissez un fichier de 1 octet à 5 Mio.");
-      const result = await api("/api/cases/" + item.id + "/documents", "POST", file, {
-        "X-Case-Version": version, "X-Document-Role": role,
-        "X-Document-Name": encodeURIComponent(file.name), "X-Agent-Routing": byId("deterministicMode").checked ? "0" : "1",
+  if(intakeBusy)throw new Error("Une extraction est déjà en cours.");
+  intakeBusy=true;
+  const entries=uploadQueue(uploads.map(({file})=>file));
+  let version=item.version,accepted=false;
+  const registered=[];
+  try{
+    renderExtractionSummary();
+    // Register the complete selection before extraction. Interrupted requests remain pending.
+    for(let offset=0;offset<uploads.length;offset+=5){
+      const batch=uploads.slice(offset,offset+5);
+      const result=await api("/api/cases/"+item.id+"/intake/register","POST",{
+        expected_version:version,files:batch.map(({file,role})=>({filename:file.name,role,bytes:file.size}))
       });
-      accepted = true;
-      version += 1;
-      entry.textContent = `${file.name} · ${direction} · ${result.format.toUpperCase()} · ${fileSize(file)} · Extraite, à vérifier`;
-      if (result.agent_tool) entry.dataset.tool = result.agent_tool;
-    } catch (error) {
-      entry.textContent = `${file.name} · Échec · ${error.status === 409
-        ? "Document déjà lié ou dossier modifié. Actualisez le dossier avant de réessayer." : error.message}`;
+      version=result.version;registered.push(...result.ids);
     }
+    for(const [index,{file,role}] of uploads.entries()){
+      const entry=entries[index];
+      const direction=role==="purchase"?"Achat":"Vente";
+      entry.textContent=file.name+" · "+direction+" · Extraction en cours…";
+      if(!file.size||file.size>fileLimit){entry.textContent=file.name+" · Échec · Taille non autorisée";continue;}
+      try{
+        const result=await api("/api/cases/"+item.id+"/intake/"+registered[index]+"/retry","POST",file,{
+          "X-Case-Version":version,"X-Document-Role":role,"X-Document-Name":encodeURIComponent(file.name),
+          "X-Agent-Routing":byId("deterministicMode").checked?"0":"1"
+        });
+        version=result.version;
+        if(result.status==="extracted"){
+          accepted=true;
+          entry.textContent=file.name+" · "+direction+" · "+result.format.toUpperCase()+" · Extraite, à vérifier";
+          if(result.agent_tool)entry.dataset.tool=result.agent_tool;
+        }else entry.textContent=file.name+" · Échec · "+result.reason;
+      }catch(error){
+        entry.textContent=file.name+" · Traitement interrompu · "+error.message;
+        // Recover authoritative version; the registered file stays visible and blocks validation.
+        version=(await api("/api/cases/"+item.id)).version;
+      }
+    }
+    return accepted;
+  }finally{
+    try{if(selectedCase?.id===item.id)await refreshCases(item.id);}
+    finally{intakeBusy=false;renderExtractionSummary();}
   }
-  return accepted;
 }
 
 byId("upload").addEventListener("submit", run(async (event) => {
@@ -1839,10 +1913,10 @@ byId("approve").addEventListener("click", run(async () => {
   button.textContent = "Facture confirmée";
   const dossier = selectedCase.id;
   const queue = invoiceQueue;
-  if (queue?.caseId === dossier && queue.ids[0] === active.invoice.id) queue.ids.shift();
+  if (queue?.caseId === dossier) queue.ids = queue.ids.filter(id=>id!==active.invoice.id);
   if (!await openCase(dossier)) return;
   if (invoiceQueue === queue && queue && selectedCase?.id === dossier && selectedCase.state === "review") {
-    queue.ids = queue.ids.filter(id => selectedCase.invoices.some(invoice => invoice.id === id && !invoice.verified));
+    queue.ids = selectedCase.invoices.filter(invoice=>!invoice.verified).map(invoice=>invoice.id);
     if (queue.ids.length) {
       await openInvoice(queue.ids[0]);
       return;
@@ -1863,25 +1937,12 @@ byId("suggestCorrection").addEventListener("click", run(async () => {
     ? `${fieldLabel(field)} · Proposition Ollama locale : ${result.candidate.value} · Preuve ${result.candidate.evidence_id} · Vérifiez la pièce avant d’enregistrer.`
     : "Le modèle local n’a confirmé aucune valeur à partir de cette pièce.";
 }));
-byId("selectAllInvoices").addEventListener("click", () => {
-  const boxes = selectableBoxes();
-  const select = !boxes.every(box => box.checked);
-  for (const box of boxes) box.checked = select;
-  updateInvoiceSelection();
-});
-byId("validateSelected").addEventListener("click", run(async () => {
-  if (!canSelectInvoices()) return;
-  const selected = selectableBoxes().filter(box => box.checked);
-  const ids = selected.map(box => selectedCase.invoices.find(invoice =>
-    invoice.id === box.dataset.invoiceId && String(invoice.revision) === box.dataset.revision
-      && invoice.digest === box.dataset.digest && !invoice.verified)?.id).filter(Boolean);
-  if (!ids.length || ids.length !== selected.length) {
-    renderDocuments();
-    throw new Error("La sélection a changé. Vérifiez de nouveau les factures.");
-  }
-  // Selection only establishes the review order. No approval is sent until
-  // the expert confirms a source-bound invoice in the existing review view.
-  invoiceQueue = {caseId: selectedCase.id, ids};
+byId("startVerification").addEventListener("click",run(async()=>{
+  const item=selectedCase;
+  if(!item||item.state!=="review"||intakeBusy||unresolvedIntake(item).length)return;
+  const ids=item.invoices.filter(invoice=>!invoice.verified).map(invoice=>invoice.id);
+  if(!ids.length)return;
+  invoiceQueue={caseId:item.id,ids};
   await openInvoice(ids[0]);
 }));
 byId("finishReview").addEventListener("click", run(async () => {
@@ -1994,6 +2055,7 @@ function eventSource(event) {
 
 const operationLabels = {
   "case.created": "Dossier créé", "document.uploaded": "Document extrait",
+  "intake.registered":"Fichiers enregistrés","intake.started":"Extraction lancée","intake.failed":"Échec d’extraction","intake.excluded":"Fichier exclu par l’expert",
   "invoice.approved": "Facture approuvée", "invoice.corrected": "Facture corrigée",
   "fraud.screened": "Contrôle des anomalies", "fraud.disposition": "Décision sur un signalement",
   "privacy.tokenized": "Données protégées", "privacy.approved": "Données protégées approuvées", "analysis.approved": "Requête approuvée",

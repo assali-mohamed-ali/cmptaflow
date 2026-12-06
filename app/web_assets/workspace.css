@@ -691,3 +691,26 @@ body.simple-mode #reportSecondary {margin:0;}
 @media(max-width:560px){body.simple-mode #privacyPanel dl>div,body.simple-mode #analysisSummary>div,body.simple-mode #reportSecondary>div{grid-template-columns:minmax(0,1fr);gap:3px;}body.simple-mode #fraudPanel .fraud-filters{grid-template-columns:1fr 1fr;}body.simple-mode .report-footer{align-items:stretch;}body.simple-mode .report-footer #workbookDecision{flex:1 1 100%;}}
 
 body.simple-mode #resumeFromDocuments {border:0;background:transparent;color:#19614d;padding:4px 0;margin:0 0 8px;font-size:.84rem;min-height:34px;text-decoration:underline;text-underline-offset:3px;}
+
+/* HV1 entry: extraction outcomes first, one guided review action. */
+.extraction-summary{padding:16px 0;margin:14px 0;border-block:1px solid #dce5db;}
+.extraction-summary h2{font-size:1.1rem;margin:0 0 8px;}
+.extraction-summary p{font-size:.86rem;}
+#extractionCounts{font-weight:550;color:#405c4e;}
+#extractionIssues{display:grid;gap:8px;}
+.extraction-issue{padding:12px 14px;border:1px solid #dfd9c8;border-left:3px solid #b88b32;border-radius:8px;background:#fcfaf5;min-width:0;overflow-wrap:anywhere;}
+.extraction-issue[data-status=excluded]{border-color:#dce5db;background:#f5f7f4;}
+.extraction-issue small{display:block;color:#586d61;font-size:.76rem;}
+.extraction-issue p{margin:6px 0;}
+.extraction-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.8rem;}
+.extraction-actions button{font-size:.8rem;min-height:32px;}
+.intake-replace{position:relative;display:inline-flex;align-items:center;padding:6px 9px;border:1px solid #cbd7cb;border-radius:7px;overflow:hidden;cursor:pointer;}
+.intake-replace input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;}
+.intake-replace:focus-within{outline:2px solid #19614d;outline-offset:2px;}
+.intake-exclude{min-width:0;}
+.intake-exclude[open]{flex:1 1 100%;}
+.intake-exclude form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;}
+.intake-exclude input{flex:1 1 170px;min-width:0;}
+#verificationHint{margin:12px 0 8px;}
+#startVerification{min-height:42px;}
+@media(max-width:560px){#startVerification{width:100%;}.extraction-issue{padding:10px;}.extraction-actions{gap:6px;}}
