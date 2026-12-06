@@ -569,25 +569,13 @@ def _totals(cells, start=0):
 def _finish(items, anchors, lines, totals, meta_rows, method, source):
     if not lines:
         raise IntakeError("Le document ne contient aucune ligne de facture lisible")
-    net_total = sum((Decimal(line["net"]) for line in lines), Decimal(0))
-    vat_total = sum((Decimal(line.get("vat", "0")) for line in lines), Decimal(0))
+    # Never replace a source-declared total by a recalculated value: discrepancies
+    # are precisely what the independent screening stage must detect.
     values = {key: totals.get(key, (None, None))[0] for key in ("net", "vat", "gross")}
-    # A declared total is trusted unless it is unreadable or has the wrong sign.
-    if values["net"] is None or (net_total and (values["net"] < 0) != (net_total < 0)):
-        values["net"] = net_total if values["net"] is None or abs(values["net"] - net_total) > Decimal("1") else values["net"]
-    if values["vat"] is None or (vat_total and (values["vat"] < 0) != (vat_total < 0)):
-        values["vat"] = vat_total if values["vat"] is None or abs(values["vat"] - vat_total) > Decimal("1") else values["vat"]
-    if values["gross"] is None:
-        values["gross"] = values["net"] + values["vat"]
-    else:
-        computed = values["net"] + values["vat"]
-        limit = max(Decimal("1"), abs(computed) * Decimal("0.1"))
-        if abs(values["gross"] - computed) > limit:
-            values["gross"] = computed
     items["lines"] = lines
-    items["totals"] = {key: amount_text(value) for key, value in values.items()}
+    items["totals"] = {key: amount_text(value) for key, value in values.items() if value is not None}
     rates = [line.get("vat_rate") for line in lines]
-    if rates and rates[0] is not None and all(rate == rates[0] for rate in rates):
+    if values["vat"] is not None and rates and rates[0] is not None and all(rate == rates[0] for rate in rates):
         items["totals"]["vat_by_rate"] = [{"rate": rates[0], "value": amount_text(values["vat"])}]
         if "/lines/0/vat_rate" in anchors and "/totals/vat" in anchors:
             anchors["/totals/vat_by_rate/0/rate"] = dict(anchors["/lines/0/vat_rate"])
@@ -628,11 +616,11 @@ def from_rows(rows, *, expected_role, method="document", kind=None):
         start = header_end + 1
         while start < len(cells) and _is_noise(cells[start][0]):
             start += 1
-        table = _geometry_lines(cells, header_start, header_end, start) if kind == "pdf" else None
-        if table is None or not table[0]:
-            lines, anchors, stop = _parse_lines(cells, start)
-        else:
-            lines, anchors, stop = table
+        table = _geometry_lines(cells, header_start, header_end, start) if kind in ("pdf", "image") else None
+        parsed = _parse_lines(cells, start)
+        # Prefer the candidate that retains more distinct source rows, not the one
+        # whose amounts happen to match the declared totals.
+        lines, anchors, stop = table if table and len(table[0]) > len(parsed[0]) else parsed
     else:
         lines, anchors, stop = _parse_lines(cells, _first_line_start(cells))
         if not lines:
@@ -658,8 +646,15 @@ def from_rows(rows, *, expected_role, method="document", kind=None):
         if first and second:
             merged_supplier, merged_customer = first, second
             break
+    if supplier:
+        first, second = _split_parties(supplier)
+        if second:
+            supplier = first
+            customer = second if not customer or customer == first or customer == supplier else customer
     supplier = supplier or merged_supplier
     customer = customer or merged_customer
+    if merged_customer and (not customer or customer == supplier or merged_customer in customer):
+        customer = merged_customer
     fiscal = [match[1] for text in texts for match in [FISCAL_ID.search(text)] if match]
     bank = next((match[0] for text in texts for match in [IBAN.search(text)] if match), None)
     items = {

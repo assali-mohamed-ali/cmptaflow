@@ -77,3 +77,27 @@ class FraudTests(unittest.TestCase):
                 (item, replace(item, invoice=replace(item.invoice, revision=2))),
                 client_id="client", case_id="case",
             )
+
+    def test_missing_inputs_are_nonblocking_and_outside_period_is_flagged(self):
+        from datetime import date
+        item = record("missing")
+        line = replace(item.invoice.lines[0], vat_rate=None)
+        item = replace(item, invoice=replace(item.invoice, issued_on=date(2026,1,1), lines=(line,)))
+        findings = screen((item,), client_id="client", case_id="case", period="2026-02")
+        self.assertEqual({f.rule for f in findings}, {Rule.OUTSIDE_PERIOD, Rule.INCOMPLETE_DATA})
+        self.assertTrue(all(not f.blocks_posting for f in findings))
+
+    def test_duplicate_sales_reference_does_not_require_identical_amount(self):
+        a = record("a", direction=Direction.SALE)
+        b = record("b", direction=Direction.SALE)
+        b = replace(b, invoice=replace(b.invoice, reference=a.invoice.reference,
+            declared=replace(b.invoice.declared, gross=Decimal("239"))))
+        findings = screen((a,b), client_id="client", case_id="case")
+        self.assertEqual(sum(f.rule == Rule.DUPLICATE for f in findings),1)
+
+    def test_multiline_totals_are_not_keyed_by_line_id_across_invoices(self):
+        item = record("first")
+        lines = tuple(replace(item.invoice.lines[0], id=f"line-{i}") for i in range(3))
+        item = replace(item, invoice=replace(item.invoice, lines=lines, declared=compute_totals(lines)))
+        copy = replace(item, invoice=replace(item.invoice, id="copy"), document_digest="copy-hash")
+        self.assertEqual(len(screen((item,copy),client_id="client",case_id="case")),1)

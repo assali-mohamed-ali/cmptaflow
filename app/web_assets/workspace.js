@@ -962,7 +962,7 @@ function renderDocuments() {
   const status = byId("documentStatus").value;
   const matching = selectedCase.invoices.filter((invoice) =>
     (!status || invoice.verified === (status === "verified")) &&
-    [invoice.filename, invoice.reference, invoice.supplier].some((value) => (value || "").toLocaleLowerCase().includes(query)));
+    [invoice.filename, invoice.reference, invoice.supplier, invoice.customer].some((value) => (value || "").toLocaleLowerCase().includes(query)));
   const invoices = pageRows("invoices", matching, renderDocuments);
   if (!invoices.length) {
     byId("invoices").replaceChildren(element("p", query || status ? "Aucune facture ne correspond." : "Les factures importées apparaîtront ici.", "muted"));
@@ -974,13 +974,13 @@ function renderDocuments() {
     summary.append(
       control(invoice.filename || invoice.reference || "Ouvrir la facture", () => openInvoice(invoice.id)),
       element("small", [invoice.reference, invoice.id.slice(0,8)].filter(Boolean).join(" · ")),
-      element("small", [invoice.direction === "purchase" ? "Achat" : "Vente", invoice.supplier, invoice.issued_on].filter(Boolean).join(" · "))
+      element("small", [invoice.direction === "purchase" ? "Achat" : "Vente", (invoice.direction === "sale" ? invoice.customer : invoice.supplier), invoice.issued_on].filter(Boolean).join(" · "))
     );
     return [summary, invoice.description, money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
       element("span", invoice.verified ? "Vérifiée" : "À vérifier", "invoice-state")];
   })) : table(["Fichier", "ID", "Description", "Référence", "Fournisseur", "Date", "HT", "TVA", "TTC", "État", "Alertes"], invoices.map((invoice) => [
     control(invoice.filename || (invoice.verified ? "Consulter la facture" : "Vérifier la facture"), () => openInvoice(invoice.id)),
-    invoice.id.slice(0, 8), invoice.description, invoice.reference, invoice.supplier, invoice.issued_on,
+    invoice.id.slice(0, 8), invoice.description, invoice.reference, (invoice.direction === "sale" ? invoice.customer : invoice.supplier), invoice.issued_on,
     money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
     `Extraite · ${invoice.verified ? "Vérifiée" : "À vérifier"}`,
     review ? review.findings.filter((finding) => finding.invoices.some(([id]) => id === invoice.id)).length : "—",
@@ -1341,6 +1341,7 @@ const fraudRules = {
   duplicate: "Doublon exact", arithmetic: "Écart arithmétique", vat: "Incohérence de TVA",
   near_duplicate: "Doublon potentiel", bank_change: "Changement de RIB",
   abnormal_amount: "Montant inhabituel", supplier_behavior: "Fréquence inhabituelle du fournisseur",
+  outside_period: "Facture hors période", incomplete_data: "Contrôle incomplet", credit_without_origin: "Avoir sans origine vérifiée",
 };
 
 function showFraud(data) {
@@ -1389,7 +1390,7 @@ function renderFraud() {
       const invoice = selectedCase.invoices.find(row => row.id === invoiceId);
       groupCard.append(element("h3", invoice?.filename || invoice?.reference || "Facture signalée"));
       if (invoice) {
-        groupCard.append(element("p", [invoice.reference, invoice.supplier, money(invoice.totals.gross)].filter(Boolean).join(" · "), "finding-context"));
+        groupCard.append(element("p", [invoice.reference, (invoice.direction === "sale" ? invoice.customer : invoice.supplier), money(invoice.totals.gross)].filter(Boolean).join(" · "), "finding-context"));
         groupCard.append(control("Consulter la facture", () => openInvoice(invoiceId)));
       }
       findings.append(groupCard);
@@ -1445,11 +1446,11 @@ function renderFraud() {
           (rows.find(row => row.id === finding.invoices[0][0])?.reference || "Référence manquante")));
       }
       facts.append(rows.length ? table(
-        ["Facture", "Date", "Fournisseur", "TTC", ...(finding.rule === "bank_change" ? ["RIB masqué"] : [])],
+        ["Facture", "Date", "Contrepartie", "TTC", ...(finding.rule === "bank_change" ? ["RIB masqué"] : [])],
         rows.map((invoice) => [
           selectedCase.invoices.some((row) => row.id === invoice.id)
             ? control(invoice.reference || "Facture du dossier", () => openInvoice(invoice.id)) : invoice.reference,
-          invoice.issued_on, invoice.supplier, money(invoice.gross), ...(finding.rule === "bank_change" ? [invoice.bank] : []),
+          invoice.issued_on, (invoice.direction === "sale" ? invoice.customer : invoice.supplier), money(invoice.gross), ...(finding.rule === "bank_change" ? [invoice.bank] : []),
         ]),
       ) : element("p", "Les révisions liées ne sont plus disponibles."));
     }));
@@ -1515,6 +1516,9 @@ byId("fraudStatus").addEventListener("change", renderFraud);
 
 function explainFinding(finding) {
   const {rule, observed, expected} = finding;
+  if (rule === "outside_period") return "Date de la pièce : " + observed + " · période demandée : " + expected;
+  if (rule === "incomplete_data") return observed + " · " + expected;
+  if (rule === "duplicate" && observed === "duplicate sales reference") return "Ce numéro de vente est déjà utilisé.";
   if (rule === "duplicate") return observed === "document digest"
     ? "Les deux fichiers ont la même empreinte numérique."
     : "Le fournisseur, la référence, la devise et le montant TTC correspondent.";

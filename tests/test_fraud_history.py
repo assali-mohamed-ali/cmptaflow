@@ -52,3 +52,9 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(bank.evidence_ids, ("e-current", "e-earlier"))
         self.assertNotIn("SYNTHETIC", bank.observed)
         self.assertIn((("current", 1), "abnormal_amount"), result.insufficient_history)
+
+    def test_near_duplicate_current_batch_across_dates_once(self):
+        a = dated("first",0,reference="FAC-2026-015")
+        b = dated("second",2,reference="FAC-2026-015-BIS")
+        result = screen_history((a,b),(),client_id="client",case_id="case")
+        self.assertEqual(sum(f.rule == "near_duplicate" for f in result.findings),1)

@@ -50,9 +50,10 @@ def _near_duplicate(current, history):
         # Sorting makes the standard-library similarity measure symmetric.
         first, second = sorted((ref, old))
         similarity = SequenceMatcher(None, first, second, autojunk=False).ratio()
-        days = (invoice.issued_on - other.issued_on).days
+        days = abs((invoice.issued_on - other.issued_on).days)
         difference = abs(invoice.declared.gross - other.declared.gross)
-        if days <= 7 and difference <= MINOR_UNIT and similarity >= .85:
+        suffix_match = ref.removesuffix("bis") == old or old.removesuffix("bis") == ref
+        if days <= 7 and difference <= max(MINOR_UNIT, abs(other.declared.gross) * Decimal(".01")) and (similarity >= .85 or suffix_match):
             return _finding(
                 Rule.NEAR_DUPLICATE, current, (item,),
                 f"days={days}, gross delta={difference}, reference similarity={similarity:.1%}",
@@ -88,10 +89,12 @@ def screen_history(records, history, *, client_id, case_id):
             item for item in earlier if item.invoice.currency == invoice.currency
             and item.invoice.direction == invoice.direction
         )
+        # Compare current peers once in stable ingestion order, including adjacent dates.
+        position = next(i for i, item in enumerate(current) if item.invoice.id == invoice.id)
         same_day_peers = tuple(
-            item for item in current if item.invoice.id != invoice.id and item.supplier_key == row.supplier_key
-            and item.invoice.issued_on == invoice.issued_on and item.invoice.currency == invoice.currency
-            and item.invoice.direction == invoice.direction
+            item for item in current[:position] if item.supplier_key == row.supplier_key
+            and item.invoice.issued_on is not None and abs((item.invoice.issued_on - invoice.issued_on).days) <= 7
+            and item.invoice.currency == invoice.currency and item.invoice.direction == invoice.direction
         )
         near = _near_duplicate(row, (*comparable, *same_day_peers))
         if near:

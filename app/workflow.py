@@ -595,7 +595,8 @@ class Workflow:
                     "id": invoice.id, "direction": invoice.direction, "revision": invoice.revision,
                     "reference": invoice.reference, "digest": digest,
                     "description": " ; ".join(line.description for line in invoice.lines if line.description)[:240] or None,
-                    "supplier": invoice.supplier.name if invoice.supplier else None, "issued_on": invoice.issued_on,
+                    "supplier": invoice.supplier.name if invoice.supplier else None,
+                    "customer": invoice.customer.name if invoice.customer else None, "issued_on": invoice.issued_on,
                     "totals": asdict(invoice.declared), "currency": invoice.currency,
                     **self._document_details(db, case, document),
                     "verified": approvals.get((invoice.id, invoice.revision)) == digest,
@@ -941,7 +942,7 @@ class Workflow:
                 history.extend(replace(record, invoice=replace(record.invoice, client_id=case["client_id"])) for record in records)
             scope = {"client_id": case["client_id"], "case_id": case_id}
             history_result = fraud_history.screen_history(current, history, **scope)
-            findings = (*fraud.screen(current, history=history, **scope), *history_result.findings)
+            findings = (*fraud.screen(current, history=history, period=case["period"], **scope), *history_result.findings)
             body = json.dumps({
                 "findings": [asdict(item) for item in findings],
                 "insufficient_history": history_result.insufficient_history,
@@ -993,6 +994,7 @@ class Workflow:
                     bank = ", ".join("•••• " + account[-4:] if len(account) > 4 else "••••" for account in accounts) or None
                 result.append({"id": invoice.id, "reference": invoice.reference, "issued_on": invoice.issued_on,
                                "supplier": invoice.supplier.name if invoice.supplier else None,
+                               "customer": invoice.customer.name if invoice.customer else None, "direction": invoice.direction,
                                "gross": invoice.declared.gross, "bank": bank})
             return result
 
