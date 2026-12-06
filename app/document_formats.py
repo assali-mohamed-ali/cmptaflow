@@ -3,6 +3,7 @@
 from collections import defaultdict
 import csv
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from io import BytesIO, StringIO
 import json
@@ -14,10 +15,10 @@ from xml.etree.ElementTree import ParseError
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 import pymupdf
 
-from app import document_adapters
+from app import arabic_amounts, document_adapters, french_intake
 from app.contracts import Observation, Source
 from app.ingestion import IntakeError, MAX_JSON_BYTES, MAX_LINES, ingest_json
 
@@ -41,8 +42,8 @@ LABELS = {
     "/currency": ("currency", "devise", "العملة"),
     "/supplier/name": ("supplier", "fournisseur", "المورد"),
     "/customer/name": ("customer", "client", "الحريف", "العميل"),
-    "/supplier/fiscal_id": ("identifiant fiscal fournisseur", "matricule fiscal fournisseur", "المعرف الجبائي للمورد"),
-    "/customer/fiscal_id": ("identifiant fiscal client", "matricule fiscal client", "المعرف الجبائي للحريف"),
+    "/supplier/fiscal_id": ("supplier fiscal id", "identifiant fiscal fournisseur", "matricule fiscal fournisseur", "المعرف الجبائي للمورد"),
+    "/customer/fiscal_id": ("customer fiscal id", "identifiant fiscal client", "matricule fiscal client", "المعرف الجبائي للحريف"),
     "/lines/0/description": ("description", "article"),
     "/lines/0/quantity": ("quantity", "quantite"),
     "/lines/0/unit_price": ("unit price", "prix unitaire"),
@@ -178,11 +179,11 @@ def _rows(words, width, height, page, method):
     return rows
 
 
-def _ocr(png, width, height, page):
+def _ocr(png, width, height, page, *, segmentation=6):
     executable = os.environ.get("TESSERACT_CMD") or "tesseract"
     try:
         result = subprocess.run(
-            [executable, "stdin", "stdout", "-l", "fra+ara", "--psm", "6", "tsv"],
+            [executable, "stdin", "stdout", "-l", "fra+ara", "--psm", str(segmentation), "tsv"],
             input=png, capture_output=True, timeout=18, check=True,
         )
     except (OSError, subprocess.SubprocessError) as error:
@@ -198,7 +199,28 @@ def _ocr(png, width, height, page):
             words[group].append((left, top, left + w, top + h, row["text"].strip(), f"{score / 100:.3f}"))
     except (KeyError, TypeError, ValueError, UnicodeError) as error:
         raise IntakeError("The OCR engine produced unreadable source metadata") from error
-    return _rows(words, width, height, page, "ocr")
+    # Inspect the bounded amount token only. Keep the original row coordinates and
+    # confidence so a recovered number remains subject to expert verification.
+    candidates = []
+    for group in words.values():
+        field, raw = row_parts(" ".join(item[4] for item in group))
+        if field in ("/totals/net", "/totals/vat", "/totals/gross") and raw == group[0][4] and float(group[0][5]) < .75:
+            candidates.append(group)
+    originals = {}
+    if candidates:
+        with Image.open(BytesIO(png)) as image:
+            for group in candidates[:3]:
+                x, y, right, bottom, _, confidence = group[0]
+                amount = arabic_amounts.read_amount(image.crop((max(0,x-2), max(0,y-2), right+2, bottom+2)))
+                if amount:
+                    originals[id(group)] = " ".join(word[4] for word in group)
+                    group[0] = (x, y, right, bottom, amount, confidence)
+    rows = _rows(words, width, height, page, "ocr")
+    for group, row in zip(words.values(), rows, strict=True):
+        if id(group) in originals:
+            row["original_ocr"] = originals[id(group)]
+            row["recognizer"] = "local-arabic-glyphs"
+    return rows
 
 
 def _image_page(body):
@@ -206,12 +228,53 @@ def _image_page(body):
         with Image.open(BytesIO(body)) as image:
             if image.format not in ("PNG", "JPEG") or image.width * image.height > MAX_PIXELS:
                 raise IntakeError("Upload a JPEG or PNG image of at most 10 megapixels")
-            sanitized = image.convert("RGB")
+            sanitized = ImageOps.exif_transpose(image).convert("RGB")
             output = BytesIO()
             sanitized.save(output, format="PNG")
-            return output.getvalue(), image.width, image.height
+            return output.getvalue(), sanitized.width, sanitized.height
     except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as error:
         raise IntakeError("The image could not be decoded") from error
+
+
+def _recognized(rows):
+    fields = {row_parts(row["text"])[0] for row in rows}
+    core = sum(field in fields for field in ("/currency", "/direction", "/totals/gross"))
+    return core, len(fields - {None})
+
+
+def _ocr_quality(rows):
+    """Rank local OCR candidates by source coverage, never by balanced amounts."""
+    fields = {row_parts(row["text"])[0] for row in rows}
+    normalized = [french_intake.normalize(row["text"]) for row in rows]
+    labels = {key for text in normalized if (key := french_intake._total_key(text))}
+    confidence = [Decimal(row["confidence"]) for row in rows if row.get("confidence") is not None]
+    mean = sum(confidence, Decimal(0)) / len(confidence) if confidence else Decimal(0)
+    return len(fields - {None}) + len(labels), len(labels), mean
+
+
+def _recover_ocr(png, width, height, page, first, trace=None):
+    quality = _ocr_quality(first)
+    if _recognized(first) >= (3, 5) and quality[1] >= 3 and quality[2] >= Decimal(".80"):
+        return first
+    with Image.open(BytesIO(png)) as image:
+        improved = ImageOps.autocontrast(ImageOps.grayscale(image), cutoff=1)
+        buffer = BytesIO()
+        improved.save(buffer, format="PNG")
+    best = first
+    for segmentation in (6, 11):
+        if trace is not None:
+            trace.append({"tool": f"ocr_contrast_psm{segmentation}", "status": "started"})
+        try:
+            retry = _ocr(buffer.getvalue(), width, height, page, segmentation=segmentation)
+        except IntakeError:
+            if trace is not None:
+                trace.append({"tool": f"ocr_contrast_psm{segmentation}", "status": "rejected"})
+            continue
+        if trace is not None:
+            trace.append({"tool": f"ocr_contrast_psm{segmentation}", "status": "completed"})
+        if _ocr_quality(retry) > _ocr_quality(best):
+            best = retry
+    return best
 
 
 def _open_pdf(body):
@@ -221,7 +284,7 @@ def _open_pdf(body):
         raise IntakeError("The PDF could not be decoded") from error
 
 
-def _pdf_rows(body):
+def _pdf_rows(body, trace=None):
     rows = []
     with _open_pdf(body) as pdf:
         if not pdf.is_pdf or pdf.needs_pass or not 1 <= len(pdf) <= MAX_PAGES:
@@ -235,14 +298,21 @@ def _pdf_rows(body):
                 bounds = pymupdf.Rect(word[:4]) * page.rotation_matrix
                 words[tuple(word[5:7])].append((*bounds, word[4], "1.000"))
             extracted = _rows(words, width, height, index, "pdf")
-            if any(field_path(row["text"].partition(":")[0]) for row in extracted):
+            native_labels = {key for row in extracted if (key := french_intake._total_key(french_intake.normalize(row["text"])))}
+            if any(field_path(row["text"].partition(":")[0]) for row in extracted) or len(native_labels) >= 2:
                 rows.extend(extracted)
             else:
                 pixels = page.get_pixmap(dpi=144, alpha=False)
                 if pixels.width * pixels.height > MAX_PIXELS:
                     raise IntakeError("The scanned PDF page is too large")
-                rows.extend(_ocr(pixels.tobytes("png"), pixels.width, pixels.height, index))
-    return rows
+                png = pixels.tobytes("png")
+                first = _ocr(png, pixels.width, pixels.height, index)
+                if _recognized(first) < (3, 5) or _ocr_quality(first)[2] < Decimal(".80"):
+                    clearer = page.get_pixmap(dpi=180, alpha=False)
+                    if clearer.width * clearer.height <= MAX_PIXELS:
+                        first = _recover_ocr(clearer.tobytes("png"), clearer.width, clearer.height, index, first, trace)
+                rows.extend(first)
+        return rows, len(pdf)
 
 
 def _label(value):
@@ -274,7 +344,7 @@ def field_path(raw):
 
 
 def visible_value(field, raw):
-    value = raw.strip()
+    value = "".join(letter for letter in raw if unicodedata.category(letter) != "Cf").strip()
     normalized = _label(value)
     if field == "/direction":
         return {"achat": "purchase", "vente": "sale", "شراء": "purchase", "بيع": "sale"}.get(normalized, normalized)
@@ -282,19 +352,57 @@ def visible_value(field, raw):
         return "TND"
     base = re.sub(r"^/lines/\d+/", "/lines/0/", field)
     if base in MONEY_FIELDS:
-        value = normalized.replace(",", ".")
-        return value if re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", value) else None
+        # Mixed digit scripts within one monetary token are unreliable in bilingual OCR.
+        if re.search(r"[0-9]", value) and re.search(r"[٠-٩۰-۹]", value):
+            return None
+        value = normalized
+        grouped = re.fullmatch(r"([0-9]{1,3}(?:[ \u00a0\u202f٬][0-9]{3})+)([.,][0-9]{1,6})?", value)
+        if grouped:
+            value = re.sub(r"[ \u00a0\u202f٬]", "", value)
+        if re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]{1,6}", value):
+            value = value.replace(".", "")
+        elif re.fullmatch(r"[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]{1,6}", value):
+            value = value.replace(",", "")
+        value = value.replace(",", ".")
+        return value if re.fullmatch(r"-?[0-9]{1,12}(?:\.[0-9]{1,6})?", value) else None
     if field == "/issued_on":
-        return value.translate(ARABIC_NUMERALS)
+        translated = value.translate(ARABIC_NUMERALS)
+        if match := re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", translated):
+            day, month, year = map(int, match.groups())
+            try:
+                return date(year, month, day).isoformat()
+            except ValueError:
+                return None
+        return translated if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", translated) else None
     return value
+
+
+def row_parts(text):
+    label, separator, value = text.partition(":")
+    if not separator:
+        for gap in reversed(tuple(re.finditer(r"\s+", text))):
+            field = field_path(text[:gap.start()])
+            if field and (field in MONEY_FIELDS or len(gap.group()) > 1):
+                return field, text[gap.end():]
+        return None, ""
+    field = field_path(label)
+    if field or _label(value):
+        return field, value
+    # OCR may place a left-to-right value before the Arabic field label.
+    if not any("\u0600" <= letter <= "\u06ff" for letter in label):
+        return None, ""
+    for gap in re.finditer(r"\s+", label):
+        field = field_path(label[gap.end():])
+        if field:
+            return field, label[:gap.start()]
+    return None, ""
 
 
 def _extract_rows(rows):
     items = {"type": "invoice", "lines": []}
     anchors = {}
     for row in rows:
-        label, colon, value = row["text"].partition(":")
-        field = field_path(label) if colon else None
+        field, value = row_parts(row["text"])
         if field is None or not value.strip():
             continue
         if field in anchors:
@@ -322,10 +430,12 @@ def extract(body, kind):
     if kind == "xml":
         return _extract_xml(body) | {"kind": kind}
     if kind == "pdf":
-        return _extract_rows(_pdf_rows(body)) | {"kind": kind}
+        rows, pages = _pdf_rows(body)
+        return _extract_rows(rows) | {"kind": kind, "pages": pages}
     if kind == "image":
         png, width, height = _image_page(body)
-        return _extract_rows(_ocr(png, width, height, 1)) | {"kind": kind}
+        first = _ocr(png, width, height, 1)
+        return _extract_rows(_recover_ocr(png, width, height, 1, first)) | {"kind": kind, "pages": 1}
     raise IntakeError("Choose a supported file type")
 
 
@@ -335,21 +445,52 @@ def ingest_document(body, kind, **scope):
     detected = "image" if detected in ("png", "jpeg") else detected
     if kind != detected:
         raise IntakeError("The uploaded bytes do not match the selected format")
+    if not 0 < len(body) <= MAX_DOCUMENT_BYTES:
+        raise IntakeError("Upload a document of at most 5 MiB")
     if kind == "json":
-        return ingest_json(body, **scope), None
+        try:
+            return ingest_json(body, **scope), None
+        except IntakeError:
+            snapshot = french_intake.from_json(body, **scope)
+            return decode(snapshot, **scope), snapshot
     if kind == "xml":
         try:
             invoice = document_adapters.ingest_document(body, **scope)
         except IntakeError:
             # The namespaced ComptaFlow demo format retains its own labels.
-            snapshot = extract(body, kind)
+            try:
+                snapshot = extract(body, kind)
+            except IntakeError:
+                # French <Facture> and <Invoice> dialects from the challenge set.
+                snapshot = french_intake.from_xml(body, **scope)
             return decode(snapshot, **scope), snapshot
         try:
             preview = body.decode("utf-8-sig")
         except UnicodeError as error:
             raise IntakeError("XML review requires UTF-8 text") from error
         return invoice, {"method": "xml-profile", "kind": kind, "role": scope["expected_role"], "source": preview}
-    snapshot = extract(body, kind)
+    if kind == "xlsx":
+        snapshot = french_intake.from_xlsx(body, **scope)
+        return decode(snapshot, **scope), snapshot
+    trace = []
+    if kind == "pdf":
+        rows, pages = _pdf_rows(body, trace)
+    elif kind == "image":
+        png, width, height = _image_page(body)
+        first = _ocr(png, width, height, 1)
+        rows, pages = _recover_ocr(png, width, height, 1, first, trace), 1
+    else:
+        raise IntakeError("Choose a supported file type")
+    try:
+        snapshot = _extract_rows(rows) | {"kind": kind, "pages": pages}
+    except IntakeError:
+        snapshot = french_intake.from_rows(
+            rows, expected_role=scope.get("expected_role"),
+            method="ocr" if kind == "image" else "pdf", kind=kind,
+        )
+        snapshot["pages"] = pages
+        snapshot["kind"] = kind
+    snapshot["tool_trace"] = trace
     return decode(snapshot, **scope), snapshot
 
 
@@ -359,13 +500,17 @@ def decode(extraction, *, case_id, client_id, document_id, expected_role=None):
     evidence = []
     for link in invoice.evidence:
         anchor = extraction["anchors"].get(link.field)
-        if anchor is None and extraction["method"] == "xml":
+        if extraction["method"] == "manual":
+            source = Source(case_id, document_id, "manual", path=link.field)
+            status = Observation.CORRECTED if link.status == Observation.OBSERVED else link.status
+            evidence.append(replace(link, source=source, confidence=None, status=status))
+        elif anchor is None and extraction["method"] == "xml":
             source = Source(case_id, document_id, "xml", path=link.field)
             evidence.append(replace(link, source=source))
         elif anchor is None:
             evidence.append(replace(link, source=Source(case_id, document_id, "document", path=link.field)))
         elif "path" in anchor:
-            evidence.append(replace(link, source=Source(case_id, document_id, "xml", path=anchor["path"])))
+            evidence.append(replace(link, source=Source(case_id, document_id, anchor.get("method","xml"), path=anchor["path"])))
         else:
             source = Source(case_id, document_id, anchor["method"], page=anchor["page"], box=tuple(map(Decimal, anchor["box"])))
             confidence = None if anchor["confidence"] is None else Decimal(anchor["confidence"])

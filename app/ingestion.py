@@ -14,7 +14,7 @@ from app.contracts import (
 MAX_JSON_BYTES = 1024 * 1024
 MAX_LINES = 200
 MAX_TEXT = 512
-DECIMAL_PATTERN = re.compile(r"[0-9]{1,12}(?:\.[0-9]{1,6})?")
+DECIMAL_PATTERN = re.compile(r"-?[0-9]{1,12}(?:\.[0-9]{1,6})?")
 CASE_PERIOD = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 REQUIRED = (Direction.PURCHASE, Direction.SALE)
 
@@ -156,9 +156,9 @@ def ingest_json(data, *, case_id, client_id, document_id, expected_role=None):
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise IntakeError("The document must contain valid UTF-8 JSON") from error
     root = _shape(raw, (
-        "type", "direction", "reference", "issued_on", "currency", "supplier", "customer", "lines", "totals",
+        "type", "direction", "reference", "issued_on", "currency", "supplier", "customer", "lines", "totals", "origin_reference",
     ), "Document")
-    if root.get("type") != "invoice":
+    if root.get("type") not in ("invoice", "credit_note"):
         raise IntakeError("Replace the document with a purchase or sales invoice")
     fields = _Fields(case_id, document_id)
     try:
@@ -167,6 +167,7 @@ def ingest_json(data, *, case_id, client_id, document_id, expected_role=None):
             raise IntakeError("The invoice needs a purchase or sale direction")
         if expected_role is not None and role != expected_role:
             raise IntakeError(f"Replace this document with a {Direction(expected_role).value} invoice")
+        origin = _text(root["origin_reference"]) if root.get("origin_reference") is not None else None
         return Invoice(
             1, str(uuid4()), 1, case_id, client_id, document_id, role,
             fields.read(root, "reference", _text),
@@ -176,7 +177,7 @@ def ingest_json(data, *, case_id, client_id, document_id, expected_role=None):
             fields.party(root, "customer"),
             fields.lines(root.get("lines")),
             fields.totals(root.get("totals", {})),
-            tuple(fields.evidence),
+            tuple(fields.evidence), document_type=root["type"], origin_reference=origin,
         )
     except IntakeError:
         raise

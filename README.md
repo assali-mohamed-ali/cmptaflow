@@ -63,8 +63,7 @@ credential configuration. Successful inference requires a separate probe.
 ### Upgrade an existing database
 
 Back up the SQLite database, any SQLite WAL and checkpoint files, and the
-storage key. Setup applies schema v3, which creates expert credentials and
-company assignments. Legacy tokens cannot authenticate. A trusted operator
+storage key. Setup brings the database to schema v4. It preserves the expert credentials and company assignments introduced in v3 and adds encrypted document metadata. Legacy tokens cannot authenticate. A trusted operator
 provisions a new expert, creates the intended company in the UI, then runs
 `python -m app.web adopt-legacy WORKSPACE EXPERT COMPANY_ID CASE_ID` with the
 same storage key. Assignment verifies the encrypted request and preserves the
@@ -103,7 +102,12 @@ with Node.js 20 or newer and make the installation available on `NODE_PATH`. Run
 `python -m scripts.run_browser_acceptance --browser /path/to/chromium` with
 Ollama, Poppler and Tesseract available. Node is needed only for browser acceptance. The script uses an isolated
 case, simulated expert clicks and a verified seven-sheet workbook under
-`data/browser-acceptance`.
+`data/browser-acceptance`. Add `--screenshots docs/screenshots` to capture the
+synthetic screens. Add `--accessibility` with `axe-core@4.10.3` installed on
+`NODE_PATH` to check the key desktop and mobile screens.
+
+See the [interface and demonstration guide](docs/WORKSPACE_UI.md) and the
+[OCR benchmark](docs/OCR_BENCHMARK.md).
 
 ## Local coordinator
 
@@ -163,3 +167,22 @@ and [Groq structured outputs](https://console.groq.com/docs/structured-outputs).
 - Use the repository's `demo-tnd-v1` accounting policy and ledger oracle for
   the demo. Use an accountant-reviewed chart mapping before making NC 01
   compliance claims or applying the policy to real books.
+
+## Reference history (optional)
+
+Import a fictitious, accountant-approved reference JSON in the document workspace before HV1 completion. The file is stored encrypted for that mission, never sent to the model. The supported explicit schema is:
+
+```json
+{"schema":"comptaflow-reference-v1","records":[
+  {"reference":"HIST-001","issued_on":"2026-01-01","direction":"purchase","gross":"119.000",
+   "supplier":{"name":"Synthetic Paper Supplier","fiscal_id":"SYNTHETIC-ID","bank_account":"SYNTHETIC-RIB"}}
+],"policy":{"review_threshold":"10000","threshold_margin_pct":"5","approved_suppliers":["Synthetic Paper Supplier"],"related_parties":["Synthetic Related Customer"]}}
+```
+
+These values are examples, not Tunisia-wide legal thresholds. Omit policy fields when no verified reference exists. Only provide an approved-supplier register when it is intended to be complete. Other schemas are rejected rather than guessed. The original official `historique_reference.json` must be mapped to this contract after inspecting its actual structure. The engine does not infer a fictitious sale from a related party or invoice alone.
+
+### Adaptive confidentiality policy (HV2)
+
+Ollama local analysis defaults to pseudonymized, minimal data. An expert may explicitly disable pseudonymization for the pinned local model `qwen2.5:7b`. The exact request then adds only invoice references and supplier/customer names for included invoices; original documents, bank accounts, fiscal IDs and addresses are not sent as dedicated fields. Internal evidence/accounting tokens and encrypted local mappings are retained for validation and export. The local transport uses the fixed loopback endpoint, no proxy and no redirects. This assumes the operator runs the trusted local model without remote forwarding or telemetry.
+
+Groq always requires pseudonymization. The server rejects a cloud request with direct identity context, verifies its permitted envelope and requires exact digest-bound approval before dispatch. The same independent accounting validation and final workbook approval apply to both routes. A retry requires a fresh request and fresh approval.

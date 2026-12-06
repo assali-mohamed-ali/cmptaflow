@@ -47,6 +47,7 @@ def build_workbook(*, period, analysis, expected, references, findings, decision
     _headings(overview, ("Indicateur", "Valeur"))
     _append(overview, ("Période comptable", period))
     _append(overview, ("Statut", "Provisoire · Soldes d’ouverture et livres auxiliaires requis"))
+    _append(overview, ("Factures exclues", sum(item.exclusion_reason is not None for item in expected)))
     for summary in analysis.summaries:
         _append(overview, (summary.metric_code, Decimal(summary.value)))
 
@@ -92,10 +93,10 @@ def build_workbook(*, period, analysis, expected, references, findings, decision
     _append(statements, ("Compte de résultat", "Produits facturés TND", sales))
     _append(statements, ("Compte de résultat", "Achats facturés TND", purchases))
     _append(statements, ("Compte de résultat", "Résultat sur factures TND", sales - purchases))
-    _append(statements, ("TVA", "TVA déductible TND", account_totals["4456"][0]))
-    _append(statements, ("TVA", "TVA collectée TND", account_totals["4457"][1]))
+    _append(statements, ("TVA", "TVA déductible TND", (account_totals["4456"][0] - account_totals["4456"][1])))
+    _append(statements, ("TVA", "TVA collectée TND", (account_totals["4457"][1] - account_totals["4457"][0])))
 
-    _append(statements, ("TVA", "TVA nette TND", account_totals["4457"][1] - account_totals["4456"][0]))
+    _append(statements, ("TVA", "TVA nette TND", (account_totals["4457"][1] - account_totals["4457"][0]) - (account_totals["4456"][0] - account_totals["4456"][1])))
 
     _headings(history, ("Type", "Événement ou règle", "Statut", "Référence ou empreinte", "Date et heure", "Preuves"))
     resolved = {value.finding_id: value for value in decisions}
@@ -136,5 +137,34 @@ def preview_workbook(payload):
                     rows.append([cell.value for cell in row])
             result.append({"name": sheet.title, "rows": rows, "truncated": sheet.max_row > 20})
         return result
+    finally:
+        workbook.close()
+
+def preview_sheet(payload, sheet_index, page, size, query=""):
+    if any(type(value) is not int for value in (sheet_index, page, size)) or not isinstance(query, str):
+        raise ValueError("Paramètres de feuille invalides")
+    if not 0 <= sheet_index < len(SHEETS) or page < 1 or size not in (20, 50, 100) or len(query) > 128:
+        raise ValueError("Pagination de feuille invalide")
+    workbook = load_workbook(BytesIO(payload), read_only=True)
+    try:
+        sheet = workbook[SHEETS[sheet_index]]
+        if query:
+            needle = query.casefold()
+            count = 0
+            rows = []
+            for row in sheet.iter_rows(min_row=2, values_only=True):
+                if any(needle in str(value).casefold() for value in row if value is not None):
+                    if (page - 1) * size <= count < page * size:
+                        rows.append(row)
+                    count += 1
+            if page > max(1, (count + size - 1) // size):
+                raise ValueError("Page de feuille indisponible")
+            return {"rows": rows, "count": count, "page": page}
+        count = max(0, sheet.max_row - 1)
+        start = 2 + (page - 1) * size
+        if page > max(1, (count + size - 1) // size):
+            raise ValueError("Page de feuille indisponible")
+        rows = sheet.iter_rows(min_row=start, max_row=min(sheet.max_row, start + size - 1), values_only=True)
+        return {"rows": list(rows) if count else [], "count": count, "page": page}
     finally:
         workbook.close()

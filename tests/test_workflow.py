@@ -55,6 +55,38 @@ class WorkflowTests(unittest.TestCase):
         self.company = self.workflow.create_company(self.reviewer, "Workflow test company")
         self.case = self.workflow.create_case(self.reviewer, company_id=self.company, request="Review demo invoices", period="2026-12")
 
+    def test_complete_workbook_pages(self):
+        from io import BytesIO
+        from openpyxl import Workbook
+        from app.reports import preview_sheet, SHEETS
+        book = Workbook()
+        book.active.title = SHEETS[0]
+        book.active.append(["Référence"])
+        for n in range(49):
+            book.active.append([f"pièce {n}"])
+        buffer = BytesIO()
+        book.save(buffer)
+        payload = buffer.getvalue()
+        self.assertEqual(preview_sheet(payload, 0, 3, 20)["rows"][-1], ("pièce 48",))
+        self.assertEqual(preview_sheet(payload, 0, 1, 20, "CE 48")["count"], 1)
+        with self.assertRaises(ValueError):
+            preview_sheet(payload, 0, 4, 20)
+
+    def test_scoped_question_preserves_mission_and_approvals(self):
+        before = self.workflow.snapshot(self.reviewer, self.case)
+        question = "Quelles factures restent à vérifier ?"
+        with patch("app.agent.choose_action") as router:
+            router.return_value.action = "pending_invoices"
+            result = self.workflow.ask(self.reviewer, self.case, question, before["version"])
+        after = self.workflow.snapshot(self.reviewer, self.case)
+        self.assertIn("0 facture", result["answer"])
+        self.assertEqual(after["request"], before["request"])
+        self.assertEqual(after["version"], before["version"])
+        self.assertEqual(after["conversation"], [["mission", before["request"]], ["expert", question], ["assistant", result["answer"]]])
+        self.assertNotIn(question.encode(), self.path.read_bytes())
+        with self.assertRaises(AccessDenied):
+            self.workflow.ask(self.other, self.case, question, before["version"])
+
     def attach(self):
         purchase = self.workflow.upload_json(self.reviewer, self.case, expected_version=1, body=PURCHASE, role="purchase")
         sale = self.workflow.upload_json(self.reviewer, self.case, expected_version=2, body=SALE, role="sale")
@@ -66,6 +98,16 @@ class WorkflowTests(unittest.TestCase):
             self.reviewer, self.case, invoice_id, expected_version=shown["case_version"],
             revision=shown["invoice"]["revision"], digest=shown["digest"],
         )
+
+    def test_xml_inspection_exposes_original_content(self):
+        body = Path(__file__).resolve().parents[1].joinpath("fixtures/purchase-invoice.xml").read_bytes()
+        invoice_id = self.workflow.upload_document(
+            self.reviewer, self.case, expected_version=1, body=body, role="purchase", kind="xml",
+            filename="purchase-invoice.xml",
+        )
+        shown = self.workflow.inspect_invoice(self.reviewer, self.case, invoice_id)
+        self.assertEqual(shown["pages"], 0)
+        self.assertIn("<invoice", shown["source"]["content"])
 
     def test_restart_scope_encryption_and_approval_invalidation(self):
         purchase, sale = self.attach()
@@ -158,18 +200,46 @@ class WorkflowTests(unittest.TestCase):
         status, page = request("GET", "/")
         self.assertEqual(status, "200 OK")
         self.assertIn("Vérification documentaire".encode(), page)
+        self.assertEqual(request("GET", "/api/profile")[0], "403 Forbidden")
+        self.assertEqual(json.loads(request("GET", "/api/profile", self.reviewer)[1])["workspace"], "demo")
         case_url = f"/api/cases/{self.case}"
         self.assertEqual(request("GET", case_url)[0], "403 Forbidden")
         status, payload = request(
             "POST", case_url + "/documents", self.reviewer, PURCHASE,
             HTTP_X_CASE_VERSION="1", HTTP_X_DOCUMENT_ROLE="purchase", HTTP_X_AGENT_ROUTING="0",
+            HTTP_X_DOCUMENT_NAME="facture%20priv%C3%A9e.json",
         )
         self.assertEqual(status, "200 OK")
+        self.assertEqual(json.loads(payload)["format"], "json")
+        listing = json.loads(request("GET", "/api/cases", self.reviewer)[1])
+        self.assertEqual((listing[0]["document_count"], listing[0]["verified_count"]), (1, 0))
+        self.assertTrue(listing[0]["last_activity"])
+        self.assertEqual(json.loads(request("GET", "/api/cases", self.other)[1]), [])
+        activity = json.loads(request("GET", case_url + "/activity", self.reviewer)[1])
+        self.assertTrue(any(row["event"] == "agent.started" and row["subject"].endswith("/parse_json") for row in activity))
+        self.assertTrue(any(row["event"] == "agent.completed" and row["subject"].endswith("/parse_json") for row in activity))
+        self.assertEqual(request("GET", case_url + "/activity", self.other)[0], "403 Forbidden")
+        self.assertEqual(request("GET", case_url + "/artifacts/extracted", self.other)[0], "403 Forbidden")
+        artifact = json.loads(request("GET", case_url + "/artifacts/extracted", self.reviewer)[1])
+        self.assertEqual(len(artifact["data"]["invoices"]), 1)
+        invoice = json.loads(request("GET", case_url, self.reviewer)[1])["invoices"][0]
+        self.assertEqual(invoice["filename"], "facture privée.json")
+        self.assertEqual(invoice["supplier"], "Synthetic Paper Supplier")
+        self.assertNotIn(b"facture priv", self.path.read_bytes())
         path = case_url + "/invoices/" + json.loads(payload)["id"]
         self.assertEqual(request("GET", path, self.other)[0], "403 Forbidden")
         status, payload = request("GET", path, self.reviewer)
         self.assertEqual(status, "200 OK")
         self.assertEqual(json.loads(payload)["invoice"]["declared"]["gross"], "119.000")
+        with patch("app.web.assess_intake", return_value="invoice_review") as classifier:
+            body = json.dumps({"request": "Vérifie cette facture", "expected_version": 2}).encode()
+            self.assertEqual(request("POST", case_url + "/instruction", self.other, body)[0], "403 Forbidden")
+            classifier.assert_not_called()
+            self.assertEqual(request("POST", case_url + "/instruction", self.reviewer, body)[0], "200 OK")
+            snapshot = json.loads(request("GET", case_url, self.reviewer)[1])
+            self.assertEqual(snapshot["assessed_intent"], "invoice_review")
+            self.assertEqual(snapshot["version"], 3)
+            self.assertEqual(request("POST", case_url + "/instruction", self.reviewer, body)[0], "409 Conflict")
 
     def test_fraud_disposition_is_persisted_and_excluded_from_privacy_amounts(self):
         bad_sale = json.loads(SALE)
@@ -261,6 +331,12 @@ class WorkflowTests(unittest.TestCase):
         version = self.workflow.snapshot(self.reviewer, self.case)["version"]
         version = self.workflow.prepare_workbook(self.reviewer, self.case, expected_version=version)
         workbook = self.workflow.workbook_preview(self.reviewer, self.case)
+        first = self.workflow.workbook_sheet(self.reviewer, self.case, workbook["digest"], 1, 1, 20)
+        self.assertEqual([list(row) for row in first["rows"]], workbook["sheets"][1]["rows"][1:])
+        with self.assertRaises(Conflict):
+            self.workflow.workbook_sheet(self.reviewer, self.case, "stale", 1, 1, 20)
+        with self.assertRaises(AccessDenied):
+            self.workflow.workbook_sheet(self.other, self.case, workbook["digest"], 1, 1, 20)
         self.assertEqual(len(workbook["sheets"]), 7)
         self.assertIn("=2+2", str(workbook["sheets"]))
         with self.assertRaises(Conflict):
@@ -457,3 +533,306 @@ class WorkflowTests(unittest.TestCase):
                 result = str(self.workflow.workbook_preview(self.reviewer, self.case)["sheets"])
                 for field, value in fields.items():
                     self.assertEqual(value in result, field in selection, field)
+
+
+    def test_consolidated_extraction_artifact_is_scoped_and_versioned(self):
+        purchase, sale = self.attach()
+        artifact = self.workflow.extraction_dataset(self.reviewer, self.case)
+        self.assertEqual(artifact["name"], "extracted_invoices.json")
+        self.assertEqual({row["id"] for row in artifact["data"]["invoices"]}, {purchase, sale})
+        self.assertEqual(len(artifact["digest"]), 64)
+        self.assertTrue(all(row["description"] for row in artifact["data"]["invoices"]))
+        with self.assertRaises(AccessDenied):
+            self.workflow.extraction_dataset(self.other, self.case)
+        self.approve(purchase)
+        revised = self.workflow.extraction_dataset(self.reviewer, self.case)
+        self.assertNotEqual(artifact["digest"], revised["digest"])
+        self.assertTrue(next(row for row in revised["data"]["invoices"] if row["id"] == purchase)["verified"])
+
+    def test_local_session_bootstrap_scope_and_origin(self):
+        app = make_app(self.workflow, local_token=self.reviewer)
+        def request(**overrides):
+            env = {"REQUEST_METHOD": "POST", "PATH_INFO": "/api/local-session",
+                   "REMOTE_ADDR": "127.0.0.1", "SERVER_PORT": "8765",
+                   "HTTP_HOST": "127.0.0.1:8765", "HTTP_ORIGIN": "http://127.0.0.1:8765",
+                   "HTTP_SEC_FETCH_SITE": "same-origin", "HTTP_X_COMPTAFLOW_LOCAL": "1",
+                   "CONTENT_LENGTH": "0", "wsgi.input": BytesIO(b"")}
+            env.update(overrides)
+            status = []
+            result = b"".join(app(env, lambda code, headers: status.append(code)))
+            return status[0], json.loads(result)
+        status, payload = request()
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(self.workflow.profile(payload["token"]), self.workflow.profile(self.reviewer))
+        for overrides in ({"REMOTE_ADDR": "192.0.2.2"},
+                          {"HTTP_HOST": "evil.example:8765", "HTTP_ORIGIN": "http://evil.example:8765"},
+                          {"HTTP_ORIGIN": "http://evil.example"},
+                          {"HTTP_SEC_FETCH_SITE": "cross-site"},
+                          {"HTTP_X_COMPTAFLOW_LOCAL": ""},
+                          {"REQUEST_METHOD": "GET"}):
+            status, payload = request(**overrides)
+            self.assertIn(status, ("403 Forbidden", "404 Not Found"))
+            self.assertNotIn("token", payload)
+        with self.assertRaises(Conflict):
+            self.workflow.local_expert_session()
+        selected = self.workflow.local_expert_session(workspace="demo", actor="accountant")
+        self.assertEqual(self.workflow.profile(selected), self.workflow.profile(self.reviewer))
+        with self.assertRaises(AccessDenied):
+            self.workflow.local_expert_session(workspace="demo", actor="missing")
+        with self.assertRaises(ValueError):
+            self.workflow.local_expert_session(workspace="demo")
+
+    def test_local_session_fresh_and_existing_single_expert(self):
+        with TemporaryDirectory() as directory:
+            local = Workflow(Path(directory) / "local.sqlite", b"x" * 32)
+            first = local.local_expert_session()
+            company = local.create_company(first, "Synthetic local company")
+            second = local.local_expert_session()
+            self.assertEqual(local.profile(first), local.profile(second))
+            self.assertEqual(local.list_companies(second)[0]["id"], company)
+
+    def test_legacy_visual_snapshot_without_kind_can_render_and_be_approved(self):
+        from PIL import Image
+        from app import document_formats
+        image = BytesIO()
+        Image.new("RGB", (120, 80), "white").save(image, format="JPEG")
+        payload = image.getvalue()
+        snapshot = {"method": "ocr", "data": json.loads(PURCHASE),
+                    "source": {"rows": []}, "anchors": {}, "pages": 1}
+        # Reproduce the stored legacy extraction contract without re-running OCR.
+        def legacy(body, kind, **scope):
+            return document_formats.decode(snapshot, **scope), snapshot
+        with patch("app.document_formats.ingest_document", side_effect=legacy):
+            invoice_id = self.workflow.upload_document(
+                self.reviewer, self.case, expected_version=1, body=payload,
+                role="purchase", kind="image", filename="legacy.jpg",
+            )
+        shown = self.workflow.inspect_invoice(self.reviewer, self.case, invoice_id)
+        self.assertEqual(shown["pages"], 1)
+        binding = (shown["document_id"], shown["source_digest"], shown["digest"])
+        png = self.workflow.invoice_page(self.reviewer, self.case, invoice_id, 1, binding)
+        with Image.open(BytesIO(png)) as rendered:
+            self.assertEqual(rendered.size, (120, 80))
+        with self.assertRaises(Conflict):
+            self.workflow.invoice_page(self.reviewer, self.case, invoice_id, 1,
+                                       (binding[0], binding[1], "0" * 64))
+        with self.assertRaises(AccessDenied):
+            self.workflow.invoice_page(self.other, self.case, invoice_id, 1, binding)
+        self.approve(invoice_id)
+        self.assertTrue(self.workflow.snapshot(self.reviewer, self.case)["invoices"][0]["verified"])
+
+    def test_intake_failure_persists_and_blocks_verification_until_excluded(self):
+        purchase, _ = self.attach()
+        version = self.workflow.snapshot(self.reviewer, self.case)["version"]
+        registered = self.workflow.register_intake(self.reviewer, self.case, expected_version=version,
+            files=[{"filename":"broken.png","role":"purchase","bytes":7}])
+        file_id = registered["ids"][0]
+        body, _, version = self.workflow.prepare_intake_source(self.reviewer, self.case, file_id,
+            expected_version=registered["version"], body=b"invalid")
+        self.assertEqual(body, b"invalid")
+        version = self.workflow.fail_intake(self.reviewer, self.case, file_id, expected_version=version,
+            reason="Format non reconnu")
+        restarted = Workflow(self.path, self.key)
+        self.assertEqual(restarted.snapshot(self.reviewer,self.case)["intake_files"][0]["reason"],"Format non reconnu")
+        self.assertEqual(restarted.intake_source(self.reviewer,self.case,file_id),b"invalid")
+        with self.assertRaises(AccessDenied):
+            restarted.intake_source(self.other,self.case,file_id)
+        with self.assertRaises(Conflict):
+            self.approve(purchase)
+        with self.assertRaises(Conflict):
+            restarted.complete_verification(self.reviewer,self.case,expected_version=version)
+        version = restarted.exclude_intake(self.reviewer,self.case,file_id,expected_version=version,reason="Pièce illisible")
+        self.assertEqual(restarted.snapshot(self.reviewer,self.case)["intake_files"][0]["status"],"excluded")
+        self.approve(purchase)
+
+    def test_registered_file_success_and_replacement_are_bound(self):
+        registered = self.workflow.register_intake(self.reviewer,self.case,expected_version=1,
+            files=[{"filename":"broken.json","role":"purchase","bytes":7}])
+        file_id = registered["ids"][0]
+        _, _, version = self.workflow.prepare_intake_source(self.reviewer,self.case,file_id,
+            expected_version=registered["version"],body=b"invalid")
+        version = self.workflow.fail_intake(self.reviewer,self.case,file_id,expected_version=version,reason="Invalid JSON")
+        _, _, version = self.workflow.prepare_intake_source(self.reviewer,self.case,file_id,
+            expected_version=version,body=PURCHASE,filename="corrected.json")
+        invoice = self.workflow.upload_document(self.reviewer,self.case,expected_version=version,
+            body=PURCHASE,role="purchase",kind="json",filename="corrected.json",intake_id=file_id)
+        snapshot = self.workflow.snapshot(self.reviewer,self.case)
+        self.assertEqual(snapshot["intake_files"][0]["status"],"extracted")
+        self.assertEqual(snapshot["intake_files"][0]["invoice_id"],invoice)
+        self.assertEqual(len(snapshot["invoices"]),1)
+
+    def test_tracked_intake_http_fail_retry_duplicate_and_scope(self):
+        app = make_app(self.workflow)
+        root = "/api/cases/" + self.case
+        def call(method, path, body=b"", token=None, **headers):
+            env = {"REQUEST_METHOD":method,"PATH_INFO":root+path,
+                   "HTTP_AUTHORIZATION":"Bearer "+(token or self.reviewer),
+                   "CONTENT_LENGTH":str(len(body)),"wsgi.input":BytesIO(body),**headers}
+            statuses = []
+            payload = b"".join(app(env,lambda status, response_headers: statuses.append(status)))
+            return statuses[0],payload
+        _, raw = call("POST","/intake/register",json.dumps({"expected_version":1,"files":[
+            {"filename":"broken.png","role":"purchase","bytes":7},
+            {"filename":"copy.json","role":"purchase","bytes":len(PURCHASE)}]}).encode())
+        registered = json.loads(raw)
+        first, second = registered["ids"]
+        status, raw = call("POST",f"/intake/{first}/retry",b"invalid",
+            HTTP_X_CASE_VERSION=str(registered["version"]),HTTP_X_AGENT_ROUTING="0")
+        self.assertEqual(status,"200 OK")
+        failed = json.loads(raw)
+        self.assertEqual(failed["status"],"failed")
+        self.assertIn("Format non reconnu",failed["reason"])
+        self.assertEqual(call("GET",f"/intake/{first}/source")[1],b"invalid")
+        self.assertEqual(call("GET",f"/intake/{first}/source",token=self.other)[0],"403 Forbidden")
+        status, raw = call("POST",f"/intake/{first}/retry",PURCHASE,
+            HTTP_X_CASE_VERSION=str(failed["version"]),HTTP_X_DOCUMENT_NAME="fixed.json",HTTP_X_AGENT_ROUTING="0")
+        self.assertEqual(status,"200 OK")
+        success = json.loads(raw)
+        self.assertEqual(success["status"],"extracted")
+        status, raw = call("POST",f"/intake/{second}/retry",PURCHASE,
+            HTTP_X_CASE_VERSION=str(success["version"]),HTTP_X_AGENT_ROUTING="0")
+        self.assertEqual(status,"200 OK")
+        duplicate = json.loads(raw)
+        self.assertEqual(duplicate["status"],"failed")
+        self.assertIn("identique",duplicate["reason"])
+        snapshot = self.workflow.snapshot(self.reviewer,self.case)
+        self.assertEqual([row["status"] for row in snapshot["intake_files"]],["extracted","failed"])
+        self.assertEqual(len(snapshot["invoices"]),1)
+
+    def test_invoice_decision_without_free_text_rejects_all_blocking_findings(self):
+        bad_sale = json.loads(SALE)
+        bad_sale["totals"]["gross"] = "120.000"
+        purchase = self.workflow.upload_json(self.reviewer,self.case,expected_version=1,body=PURCHASE,role="purchase")
+        sale = self.workflow.upload_json(self.reviewer,self.case,expected_version=2,body=json.dumps(bad_sale).encode(),role="sale")
+        self.approve(purchase)
+        version = self.approve(sale)
+        version = self.workflow.complete_verification(self.reviewer,self.case,expected_version=version)
+        version = self.workflow.screen_fraud(self.reviewer,self.case,expected_version=version)
+        with self.assertRaises(Conflict):
+            self.workflow.decide_flagged_invoice(self.reviewer,self.case,expected_version=version,invoice_id=sale,decision="approve")
+        with self.assertRaises(AccessDenied):
+            self.workflow.decide_flagged_invoice(self.other,self.case,expected_version=version,invoice_id=sale,decision="reject")
+        version = self.workflow.decide_flagged_invoice(self.reviewer,self.case,expected_version=version,invoice_id=sale,decision="reject")
+        report = self.workflow.fraud_report(self.reviewer,self.case)
+        self.assertEqual(len(report["dispositions"]),len(report["findings"]))
+        self.assertTrue(all(row["decision"]=="exclude" for row in report["dispositions"]))
+        with self.assertRaises(Conflict):
+            self.workflow.decide_flagged_invoice(self.reviewer,self.case,expected_version=version,invoice_id=sale,decision="reject")
+        self.workflow.complete_fraud_review(self.reviewer,self.case,expected_version=version)
+
+    def test_invoice_decision_accepts_nonblocking_duplicate_suspicion(self):
+        purchase = self.workflow.upload_json(self.reviewer,self.case,expected_version=1,body=PURCHASE,role="purchase")
+        copy = self.workflow.upload_json(self.reviewer,self.case,expected_version=2,body=json.dumps(json.loads(PURCHASE),indent=2).encode(),role="purchase")
+        sale = self.workflow.upload_json(self.reviewer,self.case,expected_version=3,body=SALE,role="sale")
+        for invoice in (purchase,copy,sale):
+            version = self.approve(invoice)
+        version = self.workflow.complete_verification(self.reviewer,self.case,expected_version=version)
+        version = self.workflow.screen_fraud(self.reviewer,self.case,expected_version=version)
+        report = self.workflow.fraud_report(self.reviewer,self.case)
+        self.assertTrue(report["findings"])
+        invoice_id = report["findings"][0]["invoices"][0][0]
+        version = self.workflow.decide_flagged_invoice(self.reviewer,self.case,expected_version=version,invoice_id=invoice_id,decision="approve")
+        report = self.workflow.fraud_report(self.reviewer,self.case)
+        self.assertTrue(report["dispositions"])
+        self.assertTrue(all(row["decision"]=="dismiss" for row in report["dispositions"]))
+        self.workflow.complete_fraud_review(self.reviewer,self.case,expected_version=version)
+
+    def test_reference_history_import_is_scoped_and_used(self):
+        history = {"schema":"comptaflow-reference-v1","records":[],
+                   "policy":{"review_threshold":"10000","approved_suppliers":["Synthetic Paper Supplier"]}}
+        body = json.dumps(history).encode()
+        result = self.workflow.import_reference_history(self.reviewer,self.case,expected_version=1,body=body)
+        self.assertEqual(result["count"],0)
+        self.assertEqual(self.workflow.snapshot(self.reviewer,self.case)["reference_history"]["digest"],__import__("hashlib").sha256(body).hexdigest())
+        with self.assertRaises(AccessDenied):
+            self.workflow.import_reference_history(self.other,self.case,expected_version=result["version"],body=body)
+        with self.assertRaises(ValueError):
+            self.workflow.import_reference_history(self.reviewer,self.case,expected_version=result["version"],body=b'{}')
+
+    def test_local_privacy_opt_out_keeps_cloud_protected_and_requires_exact_approval(self):
+        version = self.privacy_approved()
+        with self.assertRaises(ValueError):
+            self.workflow.prepare_analysis(self.reviewer, self.case, expected_version=version,
+                                           mode="cloud", pseudonymize=False)
+        version = self.workflow.prepare_analysis(self.reviewer, self.case, expected_version=version,
+                                                mode="local", pseudonymize=False)
+        preview = self.workflow.analysis_preview(self.reviewer, self.case)
+        self.assertFalse(preview["pseudonymized"])
+        data = json.loads(json.loads(preview["body"])["messages"][1]["content"])
+        self.assertEqual(len(data["local_identity_context"]), 2)
+        self.assertEqual(set(data["local_identity_context"][0]),
+                         {"invoice_token", "reference", "supplier_name", "customer_name"})
+        with patch("app.model_dispatch.send") as transport:
+            with self.assertRaises(Conflict):
+                self.workflow.run_analysis(self.reviewer, self.case, expected_version=version)
+            transport.assert_not_called()
+        version = self.workflow.approve_analysis(self.reviewer, self.case, expected_version=version,
+                                                digest=preview["digest"], restore_references=True)
+        with patch("app.model_dispatch.send", return_value=oracle_reply(preview["body"])) as transport:
+            with self.assertRaises(Conflict):
+                self.workflow.run_analysis(self.reviewer, self.case, expected_version=version, expected_mode="cloud")
+            transport.assert_not_called()
+            self.assertEqual(self.workflow.run_analysis(self.reviewer, self.case, expected_version=version),
+                             "analysis_validated")
+            self.assertEqual(transport.call_args.args[0], "local")
+        version = self.workflow.snapshot(self.reviewer, self.case)["version"]
+        self.workflow.prepare_workbook(self.reviewer, self.case, expected_version=version)
+
+    def test_cloud_transport_refuses_direct_identity_context_before_network(self):
+        from app import model_dispatch
+        version = self.privacy_approved()
+        self.workflow.prepare_analysis(self.reviewer, self.case, expected_version=version,
+                                       mode="local", pseudonymize=False)
+        preview = self.workflow.analysis_preview(self.reviewer, self.case)
+        with patch("app.model_dispatch.build_opener") as opener:
+            with self.assertRaises(ValueError):
+                model_dispatch.send("cloud", body=preview["body"].encode(), model="qwen2.5:7b",
+                                    timeout=1, api_key="synthetic")
+            opener.assert_not_called()
+
+    def test_manual_intake_preserves_original_and_requires_hv1(self):
+        from PIL import Image
+        buffer=BytesIO()
+        Image.new("RGB",(120,80),"white").save(buffer,format="JPEG")
+        body=buffer.getvalue()
+        result=self.workflow.register_intake(self.reviewer,self.case,expected_version=1,
+            files=[{"filename":"failed.jpg","role":"purchase","bytes":len(body)}])
+        file_id=result["ids"][0]
+        _,_,version=self.workflow.prepare_intake_source(self.reviewer,self.case,file_id,
+            expected_version=result["version"],body=body)
+        version=self.workflow.fail_intake(self.reviewer,self.case,file_id,expected_version=version,
+            reason="Missing table",detected="jpeg")
+        info=self.workflow.manual_intake_info(self.reviewer,self.case,file_id)
+        self.assertEqual(info["source_digest"],sha256(body).hexdigest())
+        self.assertEqual(info["pages"],1)
+        with self.assertRaises(AccessDenied):
+            self.workflow.manual_intake_page(self.other,self.case,file_id,1)
+        self.assertTrue(self.workflow.manual_intake_page(self.reviewer,self.case,file_id,1).startswith(b"\x89PNG"))
+        data=json.loads(PURCHASE)
+        with self.assertRaises(Conflict):
+            self.workflow.manual_intake(self.reviewer,self.case,file_id,expected_version=version,
+                source_digest="wrong",data=data)
+        with self.assertRaises(AccessDenied):
+            self.workflow.manual_intake(self.other,self.case,file_id,expected_version=version,
+                source_digest=info["source_digest"],data=data)
+        saved=self.workflow.manual_intake(self.reviewer,self.case,file_id,expected_version=version,
+            source_digest=info["source_digest"],data=data)
+        snapshot=self.workflow.snapshot(self.reviewer,self.case)
+        self.assertEqual(snapshot["intake_files"][0]["status"],"extracted")
+        self.assertTrue(snapshot["intake_files"][0]["manual"])
+        self.assertFalse(snapshot["invoices"][0]["verified"])
+        shown=self.workflow.inspect_invoice(self.reviewer,self.case,saved["id"])
+        self.assertEqual(shown["source_digest"],sha256(body).hexdigest())
+        self.assertEqual(shown["pages"],1)
+        self.assertTrue(all(e["source"]["method"]=="manual" for e in shown["invoice"]["evidence"]))
+        self.approve(saved["id"])
+        self.assertTrue(self.workflow.snapshot(self.reviewer,self.case)["invoices"][0]["verified"])
+
+    def test_exclusion_does_not_require_reason(self):
+        result=self.workflow.register_intake(self.reviewer,self.case,expected_version=1,
+            files=[{"filename":"empty.jpg","role":"purchase","bytes":0}])
+        self.workflow.exclude_intake(self.reviewer,self.case,result["ids"][0],expected_version=result["version"])
+        entry=self.workflow.snapshot(self.reviewer,self.case)["intake_files"][0]
+        self.assertEqual(entry["status"],"excluded")
+        self.assertIsNone(entry["decision_reason"])
+        self.assertTrue(entry["reason"])

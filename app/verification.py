@@ -33,7 +33,12 @@ def _encode(value):
 
 
 def invoice_digest(invoice):
-    payload = json.dumps(asdict(invoice), sort_keys=True, separators=(",", ":"), default=_encode)
+    data = asdict(invoice)
+    # Existing ordinary invoice approvals keep their exact pre-credit-note digest.
+    if data["document_type"] == "invoice" and data["origin_reference"] is None:
+        data.pop("document_type")
+        data.pop("origin_reference")
+    payload = json.dumps(data, sort_keys=True, separators=(",", ":"), default=_encode)
     return sha256(payload.encode("utf-8")).hexdigest()
 
 

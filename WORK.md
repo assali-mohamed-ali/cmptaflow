@@ -53,3 +53,12 @@ Live OCR is mandatory in the document validation workflow. [The branch validatio
 Review the synthetic runtime probe without a credential using
 `python -m scripts.probe_demo cloud-preview`. Set `GROQ_API_KEY` only in the
 runtime environment.
+
+
+## Professional workspace update
+
+The dedicated UI branch is based on PR #29. Accounting, authorization,
+provider and exact workbook approvals still go through the existing workflow.
+Schema v4 adds encrypted filenames, detected formats and file sizes for new
+documents, and legacy dossiers remain readable. See the [interface guide](docs/WORKSPACE_UI.md)
+and the [OCR benchmark](docs/OCR_BENCHMARK.md).

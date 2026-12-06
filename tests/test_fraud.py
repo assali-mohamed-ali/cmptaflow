@@ -59,7 +59,9 @@ class FraudTests(unittest.TestCase):
         declared = replace(item.invoice.declared, gross=Decimal("120"), vat=Decimal("20"))
         item = replace(item, invoice=replace(item.invoice, declared=declared))
         findings = screen((item,), client_id="client", case_id="case")
-        self.assertEqual({finding.rule for finding in findings}, {Rule.VAT, Rule.ARITHMETIC})
+        self.assertEqual([finding.rule for finding in findings], [Rule.VAT])
+        independent = replace(item, invoice=replace(item.invoice, declared=replace(declared,gross=Decimal("121"))))
+        self.assertEqual({finding.rule for finding in screen((independent,),client_id="client",case_id="case")}, {Rule.VAT, Rule.ARITHMETIC})
         dismissed = tuple(Disposition(f.id, Decision.DISMISS, "reviewer", "Reviewed") for f in findings)
         with self.assertRaises(ValueError):
             posting_exclusions(findings, dismissed)
@@ -77,3 +79,43 @@ class FraudTests(unittest.TestCase):
                 (item, replace(item, invoice=replace(item.invoice, revision=2))),
                 client_id="client", case_id="case",
             )
+
+    def test_missing_inputs_are_nonblocking_and_outside_period_is_flagged(self):
+        from datetime import date
+        item = record("missing")
+        line = replace(item.invoice.lines[0], vat_rate=None)
+        item = replace(item, invoice=replace(item.invoice, issued_on=date(2026,1,1), lines=(line,)))
+        findings = screen((item,), client_id="client", case_id="case", period="2026-02")
+        self.assertEqual({f.rule for f in findings}, {Rule.OUTSIDE_PERIOD, Rule.INCOMPLETE_DATA})
+        self.assertTrue(all(not f.blocks_posting for f in findings))
+
+    def test_duplicate_sales_reference_does_not_require_identical_amount(self):
+        a = record("a", direction=Direction.SALE)
+        b = record("b", direction=Direction.SALE)
+        b = replace(b, invoice=replace(b.invoice, reference=a.invoice.reference,
+            declared=replace(b.invoice.declared, gross=Decimal("239"))))
+        findings = screen((a,b), client_id="client", case_id="case")
+        self.assertEqual(sum(f.rule == Rule.DUPLICATE for f in findings),1)
+
+    def test_multiline_totals_are_not_keyed_by_line_id_across_invoices(self):
+        item = record("first")
+        lines = tuple(replace(item.invoice.lines[0], id=f"line-{i}") for i in range(3))
+        item = replace(item, invoice=replace(item.invoice, lines=lines, declared=compute_totals(lines)))
+        copy = replace(item, invoice=replace(item.invoice, id="copy"), document_digest="copy-hash")
+        self.assertEqual(len(screen((item,copy),client_id="client",case_id="case")),1)
+
+    def test_credit_note_uses_signed_totals_and_reverse_entries(self):
+        from app.accounting import invoice_totals
+        item = record("avoir")
+        positive = item.invoice.declared
+        declared = replace(positive, net=-positive.net, vat=-positive.vat, gross=-positive.gross,
+                           vat_by_rate=tuple(replace(rate,value=-rate.value) for rate in positive.vat_by_rate))
+        credit = replace(item, invoice=replace(item.invoice, document_type="credit_note", declared=declared))
+        findings = screen((credit,),client_id="client",case_id="case")
+        self.assertEqual([f.rule for f in findings],[Rule.CREDIT_WITHOUT_ORIGIN])
+        entries = post_invoice("credit", Direction.PURCHASE, invoice_totals(credit.invoice), ())
+        self.assertEqual(sum(Decimal(e.debit) for e in entries), Decimal("119.000"))
+        self.assertEqual(next(e for e in entries if e.account_code=="401").debit, "119.000")
+        origin = replace(item,invoice=replace(item.invoice, reference="ORIGINAL"))
+        linked = replace(credit,invoice=replace(credit.invoice,id="credit",reference="AV-1",origin_reference="ORIGINAL"),document_digest="credit-hash")
+        self.assertEqual(screen((origin,linked),client_id="client",case_id="case"),())

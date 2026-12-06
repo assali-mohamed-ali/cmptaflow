@@ -1,6 +1,7 @@
 """Local model selects bounded actions; the workflow remains the authority."""
 
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from hashlib import sha256
 import hmac
 import json
@@ -24,7 +25,7 @@ from app.workflow import AccessDenied, Conflict
 
 
 MAX_ACTIONS = 14
-PARSERS = {"json": "parse_json", "xml": "parse_xml", "pdf": "extract_pdf", "image": "extract_image"}
+PARSERS = {"json": "parse_json", "xml": "parse_xml", "pdf": "extract_pdf", "image": "extract_image", "xlsx": "read_xlsx"}
 
 
 class Decision(BaseModel):
@@ -230,7 +231,7 @@ class Agent:
         with self._lock_after_authorization(token, case_id), self._graph(token, case_id) as (graph, config):
             case = self._snapshot(token, case_id)
             if type(expected_version) is not int or case["version"] != expected_version:
-                raise Conflict("Refresh the case before resuming the agent")
+                raise Conflict("Actualisez le dossier avant de relancer l'assistant.")
             saved = graph.get_state(config)
             old = saved.values
             if saved.interrupts:
@@ -283,7 +284,9 @@ class Agent:
                 allowed = ("finish",)
             elif stage in ("intake", "review"):
                 ready = case["invoices"] and all(item["verified"] for item in case["invoices"])
-                if not case["invoices"] or case["missing_roles"]:
+                if any(row["status"] in ("pending", "failed") for row in case.get("intake_files", ())):
+                    allowed = ("request_documents",)
+                elif not case["invoices"] or case["missing_roles"]:
                     allowed = ("request_documents", "inspect_missing_fields")
                 elif ready:
                     allowed = ("complete_verification",)
@@ -340,7 +343,17 @@ class Agent:
             if action == "inspect_missing_fields" and (state["missing_roles"] or not state["document_ids"]):
                 pending = "missing_documents"
             status = "waiting" if pending else "completed"
-            trace = {"tool": action, "stage": state["stage"], "version": case["version"], "status": status}
+            trace = {"tool": action, "stage": state["stage"], "version": case["version"], "status": status,
+                     "at": datetime.now(timezone.utc).isoformat()}
+            # Durable action events are available during a long-running tool call.
+            workflow.audit_agent(
+                token, case_id, run_id=state["run_id"], tool=action,
+                status="selected", input_version=state["version"],
+            )
+            workflow.audit_agent(
+                token, case_id, run_id=state["run_id"], tool=action,
+                status="started", input_version=state["version"],
+            )
             suggested_field = None
             if action == "suggest_source_candidate":
                 for invoice_id, field in case["plan"]["missing_fields"][:4]:
