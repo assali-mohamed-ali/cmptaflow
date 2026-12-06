@@ -80,6 +80,8 @@ class MigrationTests(unittest.TestCase):
                 migrated.adopt_legacy_dossier(workspace="cabinet", expert="expert", company_id=another_company, case_id=case)
             self.assertEqual(migrated.snapshot(expert, case)["company_id"], company)
             self.assertEqual(migrated.inspect_invoice(expert, case, invoice)["invoice"]["reference"], "DEMO-PURCHASE-001")
+            with self.assertRaises(AccessDenied):
+                migrated.inspect_invoice(expert, other_case, invoice)
             for token in (colleague, outsider, *legacy_tokens):
                 with self.assertRaises(AccessDenied):
                     migrated.download_workbook(token, case)

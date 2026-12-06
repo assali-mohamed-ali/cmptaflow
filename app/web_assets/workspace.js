@@ -39,6 +39,31 @@ function run(action) {
 const casePath = () => "/api/cases/" + selectedCase.id;
 const invoicePath = (id) => casePath() + "/invoices/" + id;
 
+const stages = {
+  intake: "Collecte des pièces", review: "Vérification documentaire", verified: "Factures vérifiées",
+  fraud_review: "Contrôle de fraude", fraud_complete: "Contrôle de fraude terminé",
+  privacy_review: "Données protégées à examiner", privacy_approved: "Données protégées approuvées",
+  analysis_review: "Requête à approuver", analysis_approved: "Requête approuvée",
+  analysis_sending: "Analyse en cours", analysis_invalid: "Résultat non validé",
+  analysis_uncertain: "Résultat indisponible", analysis_validated: "Résultat validé",
+  report_review: "Classeur à approuver", release_review: "Mise à disposition à valider", released: "Rapport disponible",
+};
+const gates = {
+  missing_documents: "pièces manquantes", invoice_verification: "vérification des factures",
+  fraud_dispositions: "décisions sur les anomalies", privacy_approval: "approbation des données protégées",
+  model_and_restoration_approval: "approbation de la requête et des champs à restaurer",
+  report_approval: "approbation du classeur", exact_workbook_release: "mise à disposition du classeur",
+  explicit_cloud_dispatch: "envoi explicite à Groq", dispatch_recovery: "récupération de l’envoi", explicit_retry: "nouvel essai",
+};
+const assistantErrors = {
+  action_limit: "Limite d’actions atteinte. Reprenez depuis le dossier.",
+  invalid_local_action: "Le modèle local n’a pas produit d’action valide.",
+  unavailable_action: "L’action du modèle est indisponible à cette étape.",
+  backend_rejected_action: "Le dossier a refusé l’opération. Vérifiez son état avant de reprendre.",
+};
+const stageLabel = (value) => stages[value] || value;
+
+
 function renderAgent(state) {
   const label = (value) => value?.replaceAll("_", " ");
   const choices = byId("agentForm").elements.provider;
@@ -46,9 +71,9 @@ function renderAgent(state) {
   choices.disabled = Boolean(state.pending);
   byId("agentStatus").dataset.gate = state.pending || "";
   byId("agentStatus").dataset.stage = state.stage || "";
-  byId("agentStatus").textContent = state.error ? "L’assistant s’est arrêté : " + label(state.error)
-    : state.pending ? "Décision ou information attendue : " + label(state.pending)
-    : state.stage ? "Étape actuelle : " + label(state.stage) : "Prêt.";
+  byId("agentStatus").textContent = state.error ? assistantErrors[state.error] || label(state.error)
+    : state.pending ? "Décision ou information attendue : " + (gates[state.pending] || label(state.pending))
+    : state.stage ? "Étape actuelle : " + stageLabel(state.stage) : "Prêt.";
   byId("agentDetails").hidden = !state.run_id;
   const names = {
     invoice_review: "Vérification des factures", fraud_review: "Contrôle ciblé des anomalies",
@@ -123,7 +148,7 @@ async function openCase(id) {
   byId("workbookPanel").hidden = true;
   byId("audit").hidden = true;
   byId("agentPanel").hidden = !reviewer;
-  byId("caseSummary").textContent = `${item.company_name} · ${item.period} · ${item.state} · ${item.request}`;
+  byId("caseSummary").textContent = `${item.company_name} · ${item.period} · ${stageLabel(item.state)} · ${item.request}`;
   byId("missing").textContent = item.missing_roles.length
     ? "Pièces manquantes : " + item.missing_roles.map((role) => ({purchase: "achats", sale: "ventes"}[role])).join(", ") : "";;
   byId("clarification").textContent = item.plan?.clarification || "";
@@ -139,7 +164,7 @@ async function openCase(id) {
     row.dataset.direction = invoice.direction;
     row.dataset.verified = invoice.verified;
     const summary = document.createElement("span");
-    summary.textContent = `${invoice.direction} · ${invoice.reference || "Référence absente"} · revision ${invoice.revision} · ${invoice.verified ? "vérifiée" : "à vérifier"}`;
+    summary.textContent = `${invoice.direction === "purchase" ? "Achat" : "Vente"} · ${invoice.reference || "Référence absente"} · revision ${invoice.revision} · ${invoice.verified ? "vérifiée" : "à vérifier"}`;
     row.append(summary);
     if (reviewer) {
       const button = document.createElement("button");
@@ -171,7 +196,7 @@ async function refreshCases(id) {
   const cases = await api("/api/cases");
   list.replaceChildren(new Option("Choisir un dossier", ""));
   for (const item of cases) {
-    list.add(new Option(`${item.company_name} · ${item.period} · ${item.state} · ${item.id.slice(0, 8)}`, item.id));
+    list.add(new Option(`${item.company_name} · ${item.period} · ${stageLabel(item.state)} · ${item.id.slice(0, 8)}`, item.id));
   }
   list.value = id || "";
   if (id) await openCase(id);
@@ -219,14 +244,17 @@ async function showFraud() {
   const findings = byId("findings");
   findings.replaceChildren();
   byId("historyStatus").textContent =
-    `${report.findings.length} findings · ${report.insufficient_history.length} checks had insufficient history`;
+    `${report.findings.length} signalement(s) · ${report.insufficient_history.length} contrôle(s) avec historique insuffisant`;
   for (const finding of report.findings) {
     const item = document.createElement("article");
     item.dataset.rule = finding.rule;
     const title = document.createElement("h3");
-    title.textContent = finding.rule.replaceAll("_", " ") + " · " + finding.risk;
+    const rules = {duplicate: "Doublon", near_duplicate: "Doublon potentiel", bank_change: "Changement de RIB",
+      abnormal_amount: "Montant inhabituel", supplier_behavior: "Activité inhabituelle du fournisseur"};
+    title.textContent = (rules[finding.rule] || finding.rule.replaceAll("_", " ")) + " · " +
+      ({low: "faible", medium: "modéré", high: "élevé"}[finding.risk] || finding.risk);
     const detail = document.createElement("p");
-    detail.textContent = `Observed ${finding.observed}. Expected ${finding.expected}.`;
+    detail.textContent = `Observé : ${finding.observed}. Attendu : ${finding.expected}.`;
     const evidence = document.createElement("details");
     const label = document.createElement("summary");
     label.textContent = "Références des preuves";
@@ -237,7 +265,7 @@ async function showFraud() {
     const decision = decisions.get(finding.id);
     if (decision) {
       const text = document.createElement("p");
-      text.textContent = `${decision.decision} by ${decision.reviewer} · ${decision.reason}`;
+      text.textContent = `${decision.decision === "exclude" ? "Facture exclue" : "Signalement écarté"} · ${decision.reviewer} · ${decision.reason}`;
       item.append(text);
     } else if (pending) {
       const form = document.createElement("form");
@@ -258,7 +286,9 @@ async function showFraud() {
           expected_version: report.version, finding_id: finding.id, decision: choice.value, reason: reason.value,
         });
         await openCase(selectedCase.id);
-        await coordinate({automatic: true});
+        if (report.dispositions.length + 1 === report.findings.length) {
+          await coordinate({automatic: true});
+        }
       }));
       item.append(form);
     }
@@ -276,7 +306,7 @@ async function showAnalysis() {
   byId("analysisPanel").hidden = false;
   byId("analysisBody").hidden = !analysisReview;
   byId("analysisStatus").textContent = analysisReview
-    ? `${state.replaceAll("_", " ")} · attempt ${analysisReview.attempt} · ${analysisReview.model} · ${analysisReview.destination} · SHA-256 ${analysisReview.digest}`
+    ? `${stageLabel(state)} · tentative ${analysisReview.attempt} · ${analysisReview.model} · ${analysisReview.destination} · SHA-256 ${analysisReview.digest}`
     : "Choisir où effectuer l’analyse.";
   if (analysisReview) byId("analysisBody").textContent = JSON.stringify(JSON.parse(analysisReview.body), null, 2);
   byId("prepareAnalysis").hidden = state !== "privacy_approved" &&

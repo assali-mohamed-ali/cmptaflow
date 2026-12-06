@@ -99,7 +99,7 @@ available for mandatory OCR integration tests. The Linux CI job installs French
 and Arabic data as well and checks all three packs.
 
 To rehearse the synthetic browser flow, install `playwright-core@1.65.2`
-with Node.js and make the installation available on `NODE_PATH`. Run
+with Node.js 20 or newer and make the installation available on `NODE_PATH`. Run
 `python -m scripts.run_browser_acceptance --browser /path/to/chromium` with
 Ollama, Poppler and Tesseract available. Node is needed only for browser acceptance. The script uses an isolated
 case, simulated expert clicks and a verified seven-sheet workbook under
