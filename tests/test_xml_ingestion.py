@@ -191,7 +191,7 @@ class XmlProfileTests(unittest.TestCase):
 
     def test_rejects_more_than_the_line_limit(self):
         ubl = raw(UBL)
-        block = re.search(rb"  <cac:InvoiceLine>.*?</cac:InvoiceLine>\n", ubl, re.DOTALL).group(0)
+        block = re.search(rb"  <cac:InvoiceLine>.*?</cac:InvoiceLine>\r?\n", ubl, re.DOTALL).group(0)
         base = re.sub(rb"  <cac:InvoiceLine>.*?</cac:InvoiceLine>\n", b"", ubl, flags=re.DOTALL)
         document = base.replace(b"</Invoice>", block * 201 + b"</Invoice>")
         with self.assertRaisesRegex(IntakeError, "between one and 200"):

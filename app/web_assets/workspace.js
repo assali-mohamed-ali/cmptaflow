@@ -8,7 +8,7 @@ let privacyReview = null;
 let analysisReview = null;
 let workbook = null;
 let sourceUrl = null;
-let coordinatorRunning = false;
+let coordinatorRun = null;
 
 async function api(path, method = "GET", payload, headers = {}) {
   const options = {method, headers: {Authorization: "Bearer " + token, ...headers}};
@@ -82,22 +82,31 @@ async function refreshCompanies(companyId) {
 }
 
 async function coordinate({automatic = false} = {}) {
-  if (coordinatorRunning || (automatic && (byId("pauseAssistant").checked || byId("deterministicMode").checked))) return;
-  const item = selectedCase;
-  const button = byId("agentForm").querySelector("button");
-  coordinatorRunning = true;
+  if (!selectedCase || (automatic && (byId("pauseAssistant").checked || byId("deterministicMode").checked))) return;
+  const id = selectedCase.id;
+  if (coordinatorRun) {
+    await coordinatorRun.catch(() => {});
+    if (selectedCase?.id === id) await coordinate({automatic});
+    return;
+  }
+  const form = byId("agentForm");
+  const button = form.querySelector("button");
+  const provider = form.elements.provider.value;
   button.disabled = true;
   byId("agentStatus").textContent = "L’assistant traite le dossier…";
-  try {
-    const result = await api("/api/cases/" + item.id + "/agent", "POST", {
-      expected_version: item.version, provider: byId("agentForm").elements.provider.value,
-    });
-    if (selectedCase?.id === item.id) {
-      await refreshCases(item.id);
+  coordinatorRun = (async () => {
+    const url = "/api/cases/" + id;
+    const current = await api(url);
+    const result = await api(url + "/agent", "POST", {expected_version: current.version, provider});
+    if (selectedCase?.id === id) {
+      await refreshCases(id);
       renderAgent(result);
     }
+  })();
+  try {
+    await coordinatorRun;
   } finally {
-    coordinatorRunning = false;
+    coordinatorRun = null;
     button.disabled = false;
   }
 }

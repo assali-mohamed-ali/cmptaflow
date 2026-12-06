@@ -24,7 +24,15 @@ async function main() {
         throw error;
       }
     };
-    const stage = (value) => page.locator(`#agentStatus[data-stage="${value}"][data-gate=""]`).waitFor();
+    const stage = async (value) => {
+      try {
+        await page.locator(`#agentStatus[data-stage="${value}"][data-gate=""]`).waitFor({timeout: 25000});
+      } catch (error) {
+        console.error("Expected stage:", value, "Current:", await page.locator("#agentStatus").textContent(),
+          "Error:", await page.locator("#status").textContent(), "Findings:", await page.locator("#findings").textContent());
+        throw error;
+      }
+    };
     const create = async (instruction) => {
       await page.locator("#create textarea").fill(instruction);
       await page.locator("#create input[type=month]").fill("2026-12");

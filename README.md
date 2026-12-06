@@ -129,7 +129,7 @@ restoration of individual identity fields after validated analysis.
 
 ## Demo runtime
 
-Use Python 3.12.10 from the repository root. The probe uses the Python standard
+Use Python 3.12 from the repository root. The reference interpreter is 3.12.10. The probe uses the Python standard
 library. Runtime pins are in `config/demo.toml`.
 
 | Check | Setup | Run |
