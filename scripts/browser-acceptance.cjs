@@ -41,7 +41,7 @@ async function main() {
       if (!(await button.isVisible())) await page.locator("#toggleNav").click();
       await button.click();
     };
-    await page.goto(new URL("/?advanced=1", process.env.DEMO_URL).href);
+    await page.goto(new URL("/?advanced=1&login=1", process.env.DEMO_URL).href);
     await shot("01-authentication");
     await page.locator("#token").fill("invalid-synthetic-token");
     await page.locator("#login button").click();
@@ -374,7 +374,7 @@ async function main() {
     await page.locator("#workbookPanel").waitFor();
     assert.equal(await page.locator("#reviewPanel").isVisible(), false);
     const independent = await browser.newPage();
-    await independent.goto(new URL("/?advanced=1", process.env.DEMO_URL).href);
+    await independent.goto(new URL("/?advanced=1&login=1", process.env.DEMO_URL).href);
     await independent.locator("#token").fill(process.env.DEMO_OTHER_EXPERT);
     await independent.locator("#login button:not(#logout)").click();
     await independent.locator("#dashboard").waitFor();
@@ -399,9 +399,10 @@ async function main() {
     // Exercise the default single-workspace UI using actual directory inputs.
     const simple = await browser.newPage({viewport: {width: 1440, height: 900}});
     await simple.goto(process.env.DEMO_URL);
-    await simple.locator("#token").fill(process.env.DEMO_EXPERT);
-    await simple.locator("#signIn").click();
     await simple.locator("#composer").waitFor();
+    assert.equal(await simple.locator("#auth").isVisible(), false);
+    assert.equal(await simple.locator("#localBoot").isVisible(), false);
+    if (screenshots) await simple.screenshot({path:path.join(screenshots,"19-direct-local-mission.png"),animations:"disabled"});
     assert.equal(await simple.locator("#sidebar").isVisible(), false);
     assert.equal(await simple.locator("#livePanel").isVisible(), true);
     for (const [width,height] of [[1440,900],[1024,768],[390,844]]) {

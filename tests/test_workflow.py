@@ -538,3 +538,39 @@ class WorkflowTests(unittest.TestCase):
         revised = self.workflow.extraction_dataset(self.reviewer, self.case)
         self.assertNotEqual(artifact["digest"], revised["digest"])
         self.assertTrue(next(row for row in revised["data"]["invoices"] if row["id"] == purchase)["verified"])
+
+    def test_local_session_bootstrap_scope_and_origin(self):
+        app = make_app(self.workflow, local_token=self.reviewer)
+        def request(**overrides):
+            env = {"REQUEST_METHOD": "POST", "PATH_INFO": "/api/local-session",
+                   "REMOTE_ADDR": "127.0.0.1", "SERVER_PORT": "8765",
+                   "HTTP_HOST": "127.0.0.1:8765", "HTTP_ORIGIN": "http://127.0.0.1:8765",
+                   "HTTP_SEC_FETCH_SITE": "same-origin", "HTTP_X_COMPTAFLOW_LOCAL": "1",
+                   "CONTENT_LENGTH": "0", "wsgi.input": BytesIO(b"")}
+            env.update(overrides)
+            status = []
+            result = b"".join(app(env, lambda code, headers: status.append(code)))
+            return status[0], json.loads(result)
+        status, payload = request()
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(self.workflow.profile(payload["token"]), self.workflow.profile(self.reviewer))
+        for overrides in ({"REMOTE_ADDR": "192.0.2.2"},
+                          {"HTTP_HOST": "evil.example:8765", "HTTP_ORIGIN": "http://evil.example:8765"},
+                          {"HTTP_ORIGIN": "http://evil.example"},
+                          {"HTTP_SEC_FETCH_SITE": "cross-site"},
+                          {"HTTP_X_COMPTAFLOW_LOCAL": ""},
+                          {"REQUEST_METHOD": "GET"}):
+            status, payload = request(**overrides)
+            self.assertIn(status, ("403 Forbidden", "404 Not Found"))
+            self.assertNotIn("token", payload)
+        with self.assertRaises(Conflict):
+            self.workflow.local_expert_session()
+
+    def test_local_session_fresh_and_existing_single_expert(self):
+        with TemporaryDirectory() as directory:
+            local = Workflow(Path(directory) / "local.sqlite", b"x" * 32)
+            first = local.local_expert_session()
+            company = local.create_company(first, "Synthetic local company")
+            second = local.local_expert_session()
+            self.assertEqual(local.profile(first), local.profile(second))
+            self.assertEqual(local.list_companies(second)[0]["id"], company)

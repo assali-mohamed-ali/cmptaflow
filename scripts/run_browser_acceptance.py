@@ -44,7 +44,7 @@ def main():
         workflow = Workflow(scratch / "acceptance.sqlite", os.urandom(32))
         expert = workflow.provision(workspace="synthetic-demo", actor="synthetic expert")
         other = workflow.provision(workspace="separate-firm", actor="separate expert")
-        with make_server("127.0.0.1", 0, make_app(workflow), WorkspaceServer, QuietRequests) as server:
+        with make_server("127.0.0.1", 0, make_app(workflow, local_token=expert), WorkspaceServer, QuietRequests) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:

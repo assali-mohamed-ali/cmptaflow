@@ -170,7 +170,7 @@ if (simpleMode) {
 }
 byId("missionHistory").addEventListener("click", () => navigate("dossiers"));
 byId("menuNewCase").addEventListener("click", () => { byId("missionMenu").open = false; startComposer(); });
-byId("missionLogout").addEventListener("click", () => location.reload());
+byId("missionLogout").addEventListener("click", () => changeSession());
 byId("extractedArtifact").addEventListener("click", run(async () => {
   const id = selectedCase.id;
   const artifact = await api(casePath() + "/artifacts/extracted");
@@ -1397,14 +1397,37 @@ async function loadHealth() {
   ]);
 }
 byId("refreshHealth").addEventListener("click", run(loadHealth));
+let automaticSession = false;
+async function openWorkspace() {
+  profile = await api("/api/profile");
+  await refreshCompanies();
+  await refreshCases();
+  byId("sidebarExpert").textContent = profile.expert + " · Expert-comptable";
+  byId("workspaceName").textContent = profile.workspace;
+  entries("profileInfo", [["Expert-comptable", profile.expert], ["Espace", profile.workspace]]);
+  byId("compactNav").checked = localStorage.getItem("comptaflow.compact") === "true";
+  byId("workspace").classList.toggle("compact", byId("compactNav").checked);
+  byId("localBoot").hidden = true;
+  byId("auth").hidden = true;
+  byId("workspace").hidden = false;
+  if (simpleMode) startComposer();
+  else await navigate("dashboard");
+  if (automaticSession) {
+    byId("logout").textContent = "Changer de session";
+    byId("missionLogout").textContent = "Changer de session";
+  }
+  loadHealth().catch(() => { byId("localStatus").textContent = "Services · vérification indisponible"; });
+  if (cases.length) {
+    api("/api/cases/" + cases[0].id + "/audit").then(recentActivity).catch(() => {});
+  } else recentActivity([]);
+}
 byId("login").addEventListener("submit", run(async () => {
   const button = byId("signIn");
   button.disabled = true;
   token = byId("token").value.trim();
+  automaticSession = false;
   try {
-    profile = await api("/api/profile");
-    await refreshCompanies();
-    await refreshCases();
+    await openWorkspace();
   } catch (error) {
     token = "";
     throw new Error(error.status === 403 ? "Jeton refusé. Vérifiez le jeton expert et réessayez." : error.message);
@@ -1414,23 +1437,41 @@ byId("login").addEventListener("submit", run(async () => {
     byId("showToken").checked = false;
     button.disabled = false;
   }
-  byId("sidebarExpert").textContent = profile.expert + " · Expert-comptable";
-  byId("workspaceName").textContent = profile.workspace;
-  entries("profileInfo", [["Expert-comptable", profile.expert], ["Espace", profile.workspace]]);
-  byId("compactNav").checked = localStorage.getItem("comptaflow.compact") === "true";
-  byId("workspace").classList.toggle("compact", byId("compactNav").checked);
-  byId("auth").hidden = true;
-  byId("workspace").hidden = false;
-  if (simpleMode) startComposer();
-  else await navigate("dashboard");
-  loadHealth().catch(() => { byId("localStatus").textContent = "Services · vérification indisponible"; });
-  if (cases.length) {
-    api("/api/cases/" + cases[0].id + "/audit").then((events) => {
-      recentActivity(events);
-    }).catch(() => {});
-  } else recentActivity([]);
 }));
-byId("logout").addEventListener("click", () => location.reload());
+function manualLogin() {
+  byId("localBoot").hidden = true;
+  byId("auth").hidden = false;
+}
+async function bootWorkspace() {
+  if (new URLSearchParams(location.search).get("login") === "1") {
+    manualLogin();
+    return;
+  }
+  try {
+    const result = await fetch("/api/local-session", {
+      method: "POST", headers: {"X-ComptaFlow-Local": "1"}, cache: "no-store"
+    });
+    if (result.status === 404) {
+      manualLogin();
+      return;
+    }
+    if (!result.ok) throw new Error("Session locale indisponible.");
+    const session = await result.json();
+    token = session.token;
+    automaticSession = true;
+    await openWorkspace();
+  } catch (error) {
+    token = "";
+    automaticSession = false;
+    byId("localBoot").querySelector("p").textContent = "Impossible d’ouvrir la session locale. Vérifiez le serveur.";
+    byId("bootLogin").hidden = false;
+  }
+}
+function changeSession() {
+  token = "";
+  location.assign(simpleMode ? "/?login=1" : "/?advanced=1&login=1");
+}
+byId("logout").addEventListener("click", changeSession);
 
 function startComposer(showCompany = false) {
   byId("composer").hidden = false;
@@ -1827,3 +1868,5 @@ byId("focusConversation").addEventListener("click", event => {
 byId("splitWidth").addEventListener("input", event => {
   byId("reviewPanel").style.setProperty("--source-width", event.target.value + "%");
 });
+
+bootWorkspace();

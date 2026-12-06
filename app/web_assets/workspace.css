@@ -467,3 +467,7 @@ body.simple-mode #workbookPanel .sheet-tabs button {flex:none;white-space:nowrap
 body.simple-mode .workbook-table table {width:100%;border-collapse:collapse;}
 body.simple-mode .workbook-table td,body.simple-mode .workbook-table th {padding:10px 12px;text-align:left;}
 @media(max-width:560px){body.simple-mode #findings form{grid-template-columns:1fr;}body.simple-mode #missionProgress:not([hidden]){gap:6px;}body.simple-mode #missionProgress>div{gap:5px;}body.simple-mode #missionProgress>div span{min-width:23px;height:23px;}}
+
+.local-boot {min-height:100vh;display:grid;place-content:center;justify-items:center;gap:12px;color:#52695a;text-align:center;padding:24px;background:#f8f9f6;}
+.local-boot p {margin:0;}
+.local-boot a {font-size:.9rem;color:#19614d;}

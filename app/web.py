@@ -274,7 +274,29 @@ def readiness(workflow):
     return checks
 
 
-def make_app(workflow):
+def make_app(workflow, *, local_token=None):
+    # Automatic access is exclusively for a trusted, single-user loopback installation.
+    # A different origin, remote peer or DNS-rebinding Host cannot obtain the session.
+    if local_token is not None:
+        workflow.profile(local_token)
+
+    def local_session(environ):
+        if local_token is None:
+            raise LookupError("Automatic local session is disabled")
+        host = environ.get("HTTP_HOST", "")
+        port = environ.get("SERVER_PORT", "")
+        allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if port == "80":
+            allowed_hosts.update(("127.0.0.1", "localhost"))
+        if (environ.get("REMOTE_ADDR") != "127.0.0.1"
+                or host not in allowed_hosts
+                or environ.get("HTTP_ORIGIN") != "http://" + host
+                or environ.get("HTTP_SEC_FETCH_SITE") != "same-origin"
+                or environ.get("HTTP_X_COMPTAFLOW_LOCAL") != "1"):
+            raise AccessDenied("Automatic access requires the local ComptaFlow browser")
+        workflow.profile(local_token)
+        return {"token": local_token}
+
     def application(environ, start_response):
         method, path = environ["REQUEST_METHOD"], environ["PATH_INFO"]
         status = "200 OK"
@@ -288,6 +310,8 @@ def make_app(workflow):
                 if not checks["agent"]:
                     status = "503 Service Unavailable"
                 body = json.dumps(checks).encode()
+            elif method == "POST" and path == "/api/local-session":
+                body = json.dumps(local_session(environ)).encode()
             elif method == "GET" and path == "/":
                 body = (ASSETS / "index.html").read_bytes()
                 content_type = "text/html; charset=utf-8"
@@ -335,6 +359,7 @@ def main():
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--pid-file", type=Path)
+    serve.add_argument("--require-token", action="store_true", help="Require explicit expert login instead of local automatic access")
     provision = modes.add_parser("provision")
     provision.add_argument("workspace")
     provision.add_argument("actor")
@@ -368,7 +393,17 @@ def main():
         )
         print("Legacy dossier assigned to the authorized company.")
         return
-    with make_server("127.0.0.1", args.port, make_app(workflow), server_class=WorkspaceServer) as server:
+    local_token = None
+    if not args.require_token:
+        local_token = os.environ.get("COMPTAFLOW_LOCAL_EXPERT_TOKEN")
+        if local_token:
+            workflow.profile(local_token)
+        else:
+            try:
+                local_token = workflow.local_expert_session()
+            except Conflict:
+                print("Multiple experts: automatic access disabled. Set COMPTAFLOW_LOCAL_EXPERT_TOKEN to the intended expert session.", flush=True)
+    with make_server("127.0.0.1", args.port, make_app(workflow, local_token=local_token), server_class=WorkspaceServer) as server:
         print(f"ComptaFlow workspace at http://127.0.0.1:{server.server_port}", flush=True)
         if args.pid_file:
             args.pid_file.write_text(str(os.getpid()), encoding="ascii")
