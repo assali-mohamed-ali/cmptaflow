@@ -669,6 +669,7 @@ async function openCase(id) {
   byId("invoiceCount").textContent = `${item.invoices.length} facture(s) · ${remaining} à vérifier`;
   guideCase(item, remaining);
   byId("finishReview").hidden = !reviewer || item.state !== "review";
+  byId("validateSelected").hidden = !reviewer || item.state !== "review";
   byId("startScreening").hidden = !reviewer || item.state !== "verified" || item.assessed_intent === "invoice_review";
   byId("finishReview").disabled = item.missing_roles.length > 0 || item.invoices.some((invoice) => !invoice.verified);
   byId("showAudit").hidden = !reviewer;
@@ -723,7 +724,15 @@ function renderDocuments() {
     return;
   }
   const review = fraudReview?.id === selectedCase.id ? fraudReview.data : null;
-  const grid = table(["Fichier", "ID", "Description", "Référence", "Fournisseur", "Date", "HT", "TVA", "TTC", "État", "Alertes"], invoices.map((invoice) => [
+  const grid = table(["Valider", "Fichier", "ID", "Description", "Référence", "Fournisseur", "Date", "HT", "TVA", "TTC", "État", "Alertes"], invoices.map((invoice) => [
+    (() => {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.className = "invoice-validate";
+      box.dataset.invoiceId = invoice.id;
+      box.disabled = invoice.verified;
+      return box;
+    })(),
     control(invoice.filename || (invoice.verified ? "Consulter la facture" : "Vérifier la facture"), () => openInvoice(invoice.id)),
     invoice.id.slice(0, 8), invoice.description, invoice.reference, invoice.supplier, invoice.issued_on,
     money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
@@ -1556,6 +1565,27 @@ byId("suggestCorrection").addEventListener("click", run(async () => {
 }));
 byId("finishReview").addEventListener("click", run(async () => {
   await api(casePath() + "/verify", "POST", {expected_version: selectedCase.version});
+  await refreshCases(selectedCase.id);
+  await coordinate({automatic: true});
+}));
+byId("validateSelected").addEventListener("click", run(async () => {
+  const grid = byId("invoices");
+  const boxes = Array.from(grid.querySelectorAll('input[type="checkbox"][data-invoice-id]'));
+  const targets = boxes
+    .filter((box) => box.checked)
+    .map((box) => box.dataset.invoiceId)
+    .filter(Boolean)
+    .map((id) => selectedCase?.invoices.find((invoice) => invoice.id === id))
+    .filter((invoice) => invoice && !invoice.verified);
+  if (!targets.length) {
+    byId("status").textContent = "Sélectionnez une ou plusieurs factures à valider.";
+    return;
+  }
+  for (const invoice of targets) {
+    await api(invoicePath(invoice.id), "POST", {
+      expected_version: selectedCase.version, revision: invoice.revision, digest: invoice.digest,
+    });
+  }
   await refreshCases(selectedCase.id);
   await coordinate({automatic: true});
 }));
