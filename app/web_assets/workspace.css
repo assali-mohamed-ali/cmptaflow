@@ -443,3 +443,27 @@ body.simple-mode #workbookPanel .sheet-tabs button {font-size:.78rem;}
 @media(max-width:1050px){body.simple-mode .surface{gap:24px;padding-inline:24px;grid-template-columns:minmax(0,1fr) 250px;}body.simple-mode .topbar{margin-inline:-24px;padding-inline:24px;}}
 @media(max-width:950px){body.simple-mode .surface{grid-template-columns:minmax(0,1fr);max-width:760px;gap:12px;padding:0 20px 30px;}body.simple-mode .topbar{margin:0 -20px;padding:10px 20px;}body.simple-mode .live-panel:not([hidden]){grid-row:2;border:1px solid #dfe7dc;border-radius:10px;padding:10px 14px;max-height:290px;position:static;}body.simple-mode #composer{padding-top:16px;}body.simple-mode .live-events{min-height:45px;max-height:180px;}body.simple-mode main{grid-row:3;}body.simple-mode #reviewPanel .comparison{grid-template-columns:minmax(0,1fr);}}
 @media(max-width:560px){body.simple-mode .surface{padding-inline:14px;}body.simple-mode .topbar{margin-inline:-14px;padding-inline:14px;gap:6px;min-height:50px;}body.simple-mode .topbar .mission-brand{font-size:1rem;}body.simple-mode .topbar #modeBadge,body.simple-mode .topbar #newCase{display:none;}body.simple-mode .topbar #missionHistory{font-size:.75rem;padding:5px;}body.simple-mode .mission-menu summary{padding:5px 7px;}body.simple-mode #composer{padding-top:6px;}body.simple-mode #createHeading{font-size:1.7rem;}body.simple-mode #composer>p{font-size:.85rem;line-height:1.45;margin-bottom:10px;}body.simple-mode #create>.mission-context{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:8px;margin-bottom:12px;}body.simple-mode #create>.mission-context label{font-size:.71rem;}body.simple-mode #create>.mission-context input,body.simple-mode #create>.mission-context select{font-size:.77rem;padding:6px;min-height:38px;height:38px;}body.simple-mode .mission-composer{padding:12px;gap:10px;}body.simple-mode .mission-folder{min-height:94px;padding:7px 4px;}body.simple-mode .folder-subtitle{display:none;}body.simple-mode .mission-folder small{font-size:.72rem;}body.simple-mode .mission-instruction textarea{font-size:.92rem;min-height:92px;}body.simple-mode .mission-footer>details{flex-basis:100%;}body.simple-mode .mission-footer{gap:7px;padding-top:8px;}body.simple-mode #createCase{width:100%;min-height:43px;}body.simple-mode #composer>p.mission-footnote{display:none!important;}body.simple-mode main>section:not(#composer){padding:16px;}body.simple-mode #reportMetrics,body.simple-mode #fraudMetrics{grid-template-columns:repeat(2,minmax(0,1fr));}body.simple-mode .mission-progress>div{font-size:.7rem;flex:1 1 80px;}body.simple-mode #documentList>.filters,body.simple-mode #fraudPanel>.filters{grid-template-columns:1fr;}body.simple-mode .live-panel:not([hidden]){padding:8px 12px;}body.simple-mode #liveState{padding:5px 0 0;}}
+
+/* Validation details: compact secondary actions and aligned financial figures. */
+body.simple-mode #missionProgress:not([hidden]) {display:flex!important;align-items:center;gap:12px;}
+body.simple-mode #missionProgress>div {display:flex;align-items:center;gap:8px;color:#52695a;font-weight:500;}
+body.simple-mode #missionProgress>div span {display:grid;place-items:center;min-width:27px;height:27px;border-radius:50%;background:#e8eee7;color:#52695a;}
+body.simple-mode #missionProgress>div[data-current=true] {color:#174b37;}
+body.simple-mode #missionProgress>div[data-current=true] span {background:#19614d;color:white;}
+body.simple-mode .invoice-summary {display:grid;gap:2px;}
+body.simple-mode .invoice-summary small {display:block;line-height:1.4;}
+body.simple-mode #extractedArtifact,body.simple-mode #fraudArtifact {border:0;background:transparent;padding:4px 0;min-height:32px;text-decoration:underline;text-underline-offset:3px;font-size:.82rem;font-weight:500;}
+body.simple-mode #fraudMetrics .metric,body.simple-mode #reportMetrics .metric {display:grid;gap:4px;}
+body.simple-mode #fraudMetrics .metric b,body.simple-mode #reportMetrics .metric b {display:block;line-height:1.25;font-size:1.15rem;font-variant-numeric:tabular-nums;}
+body.simple-mode #fraudMetrics .metric span,body.simple-mode #reportMetrics .metric span {display:block;color:#52695a;}
+body.simple-mode #findings form {display:grid;grid-template-columns:minmax(120px,1fr) minmax(140px,1.5fr);gap:12px;align-items:end;}
+body.simple-mode #findings form button {justify-self:start;}
+body.simple-mode #findings form label {font-size:.82rem;}
+body.simple-mode #findings form input,body.simple-mode #findings form select {font-weight:400;}
+body.simple-mode .live-events details summary {font-size:.73rem;font-weight:500;color:#52695a;}
+body.simple-mode .live-events details {margin:3px 0 0;}
+body.simple-mode #workbookPanel .sheet-tabs {display:flex;gap:4px;overflow:auto;margin:16px 0 8px;}
+body.simple-mode #workbookPanel .sheet-tabs button {flex:none;white-space:nowrap;}
+body.simple-mode .workbook-table table {width:100%;border-collapse:collapse;}
+body.simple-mode .workbook-table td,body.simple-mode .workbook-table th {padding:10px 12px;text-align:left;}
+@media(max-width:560px){body.simple-mode #findings form{grid-template-columns:1fr;}body.simple-mode #missionProgress:not([hidden]){gap:6px;}body.simple-mode #missionProgress>div{gap:5px;}body.simple-mode #missionProgress>div span{min-width:23px;height:23px;}}
