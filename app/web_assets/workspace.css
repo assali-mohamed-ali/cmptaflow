@@ -572,3 +572,23 @@ body.simple-mode #reviewPanel #sourceVisual[data-zoom="page"] .source-image {
   body.simple-mode #reviewPanel .review-back {max-width:8rem;text-align:right;}
   body.simple-mode #reviewPanel .review-footer {padding-bottom:8px;}
 }
+
+/* Final review pass: the action bar must never obscure the source on small screens. */
+@media(min-width:1101px) {
+  body.simple-mode #reviewPanel #sourceVisual[data-zoom="page"] .source-image img {
+    max-height:clamp(220px,calc(100dvh - 440px),620px);
+  }
+  body.simple-mode #reviewPanel #sourceVisual,body.simple-mode #reviewPanel .review-data {
+    max-height:clamp(280px,calc(100dvh - 365px),700px);
+  }
+}
+@media(max-width:1100px) {
+  body.simple-mode #reviewPanel .review-footer {position:static;}
+  body.simple-mode #reviewPanel .review-data {max-height:none;overflow:visible;}
+}
+@media(max-width:700px) {
+  body.simple-mode #reviewPanel #sourceVisual {max-height:none;}
+  body.simple-mode #reviewPanel .review-heading {display:grid;grid-template-columns:minmax(0,1fr);}
+  body.simple-mode #reviewPanel .review-back {grid-row:1;justify-self:start;max-width:none;min-height:30px;padding:0;text-align:left;}
+  body.simple-mode #reviewPanel #queueHint {margin-bottom:4px;}
+}
