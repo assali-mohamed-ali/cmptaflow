@@ -1,6 +1,10 @@
 """Rehearse the local coordinator with an isolated synthetic database."""
 
 import argparse
+from hashlib import sha256
+from io import BytesIO
+from PIL import Image
+from app.document_formats import preview_page
 import os
 from pathlib import Path
 import subprocess
@@ -49,6 +53,8 @@ def main():
                     env=os.environ | screenshot_settings | {
                         "DEMO_EXPERT": expert, "DEMO_OTHER_EXPERT": other, "DEMO_BROWSER": str(args.browser.resolve()),
                         "DEMO_URL": f"http://127.0.0.1:{server.server_port}",
+                        "DEMO_SALE_PREVIEW_SHA": sha256(Image.open(BytesIO(preview_page(
+                            (scratch / "fixtures/image-sale.jpg").read_bytes(), "image", 1))).convert("RGBA").tobytes()).hexdigest(),
                         "DEMO_SCRATCH": directory, "DEMO_FIXTURES": str(scratch / "fixtures"),
                     },
                     timeout=360, check=True,

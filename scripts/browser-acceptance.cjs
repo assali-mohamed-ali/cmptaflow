@@ -24,8 +24,15 @@ async function main() {
       assert.deepEqual(violations, [], name + " accessibility violations");
     };
     const shot = async (name) => {
+      const original = page.viewportSize();
+      for (const [width, height] of [[1920,1080],[1440,900],[1366,768],[1024,768],[768,1024],[390,844]]) {
+        await page.setViewportSize({width,height});
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          `Débordement sur ${name} à ${width}px`);
+      }
+      await page.setViewportSize(original);
       if (screenshots) await page.screenshot({path: path.join(screenshots, name + ".png"), animations: "disabled"});
-      if (["01-authentication", "02-dashboard", "04-create-dossier", "08-ocr-verification", "12-analysis-authorization", "15-workbook-preview", "18-mobile"].includes(name)) {
+      {
         await accessibility(name);
       }
     };
@@ -171,6 +178,18 @@ async function main() {
     await page.getByRole("tab", {name: "Tableau de bord"}).focus();
     await page.keyboard.press("ArrowRight");
     await page.getByRole("tab", {name: "Factures vérifiées", selected: true}).waitFor();
+    await page.getByRole("tab", {name: "Fraude et audit"}).click();
+    const pageSize = page.getByRole("combobox", {name: "Lignes par page"});
+    if (await pageSize.count() || await page.locator("#sheetPreview").getByText("Chargement de la feuille…").count()) {
+      await pageSize.waitFor();
+      await page.locator("#sheetPreview").getByRole("button", {name: "Suivante"}).click();
+      await page.locator("#sheetPreview").getByText(/Page 2 sur/).waitFor();
+      await pageSize.selectOption("50");
+      await page.locator("#sheetPreview").getByPlaceholder("Chercher dans toute la feuille").fill("invoice");
+      await page.locator("#sheetPreview").getByRole("button", {name: "Rechercher"}).click();
+      await page.locator("#sheetPreview tbody tr").first().waitFor();
+    }
+    await page.getByRole("tab", {name: "Factures vérifiées"}).click();
     await shot("15-workbook-preview");
     await page.locator("#approveWorkbook").click();
     await gate("exact_workbook_release");
@@ -208,9 +227,40 @@ async function main() {
     await upload("sale", path.resolve(process.env.DEMO_FIXTURES, "image-sale.jpg"), "extract_image");
     await gate("invoice_verification");
     await page.locator(".invoice button").click();
-    await page.locator("#sourceImage").waitFor();
+    await page.locator("#reviewPanel[aria-busy=false] #sourceImage").waitFor();
     await page.locator("#invoiceFields").getByRole("button", {name: "Montant HT", exact: true}).click();
     await page.locator("#sourceBox").waitFor();
+    const verifySale = async () => {
+      await page.waitForFunction(() => document.querySelector("#sourceImage").naturalWidth > 0 &&
+        !document.querySelector("#approve").disabled);
+      const digest = await page.locator("#sourceImage").evaluate(async image => {
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const bytes = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+          n => n.toString(16).padStart(2, "0")).join("");
+      });
+      assert.equal(digest, process.env.DEMO_SALE_PREVIEW_SHA);
+      assert.match(await page.locator("#invoiceFields").textContent(), /DEMO-DOC-002/);
+    };
+    await verifySale();
+    for (const zoom of ["125", "175", "width"]) {
+      await page.locator("#sourceZoom").selectOption(zoom);
+      const aligned = await page.evaluate(() => {
+        const image = document.querySelector("#sourceImage").getBoundingClientRect();
+        const box = document.querySelector("#sourceBox");
+        const actual = box.getBoundingClientRect();
+        const x = parseFloat(box.style.left) / 100;
+        const y = parseFloat(box.style.top) / 100;
+        return Math.abs(actual.left - image.left - image.width*x) < 2 &&
+          Math.abs(actual.top - image.top - image.height*y) < 2;
+      });
+      assert.ok(aligned, "Evidence must track decoded image coordinates at zoom " + zoom);
+    }
     await shot("08-ocr-verification");
     assert.match(await page.locator("#invoiceFields").textContent(), /Montant HT/);
     assert.equal(await page.locator("#correction").isVisible(), false);
@@ -278,6 +328,51 @@ async function main() {
       await upload(role, path.resolve(directory, fixtureName), parser);
     }
     assert.equal(await page.locator(".invoice").count(), 8);
+    let release;
+    let signal;
+    const delayed = new Promise(resolve => { signal = resolve; });
+    const hold = new Promise(resolve => { release = resolve; });
+    await page.route(/\/page\/1\?/, async route => {
+      signal();
+      await hold;
+      await route.continue().catch(() => {});
+    }, {times: 1});
+    await page.getByRole("button", {name: "image-purchase.png", exact: true}).click();
+    await delayed;
+    assert.equal(await page.locator("#approve").isDisabled(), true);
+    assert.equal(await page.locator("#sourceImage").getAttribute("src"), null);
+    await nav("documents");
+    await page.getByRole("button", {name: "image-sale.jpg", exact: true}).click();
+    await verifySale();
+    release();
+    await verifySale();
+    await nav("documents");
+    await page.route(/\/page\/1\?/, route => route.fulfill({status: 503, body: ""}), {times: 1});
+    await page.getByRole("button", {name: "image-purchase.png", exact: true}).click();
+    await page.locator("#status").filter({hasText: /indisponible/}).waitFor();
+    assert.equal(await page.locator("#approve").isDisabled(), true);
+    assert.equal(await page.locator("#correction").evaluate(form => form.inert), true);
+    await nav("assistant");
+    await page.locator("#question textarea").fill("Quelles factures restent à vérifier ?");
+    await page.locator("#question textarea").press("Control+Enter");
+    await page.locator("#conversation").getByText(/Prochaine pièce/).waitFor();
+    await nav("documents");
+    let openGate;
+    const gateOpened = new Promise(resolve => { openGate = resolve; });
+    let unblock;
+    const waitMetadata = new Promise(resolve => { unblock = resolve; });
+    await page.route(/\/invoices\/[a-f0-9-]+$/, async route => {
+      openGate();
+      await waitMetadata;
+      await route.continue().catch(() => {});
+    }, {times: 1});
+    await page.getByRole("button", {name: "image-purchase.png", exact: true}).click();
+    await gateOpened;
+    await nav("dossiers");
+    await page.locator("#caseList").selectOption(reportCase);
+    unblock();
+    await page.locator("#workbookPanel").waitFor();
+    assert.equal(await page.locator("#reviewPanel").isVisible(), false);
     const independent = await browser.newPage();
     await independent.goto(process.env.DEMO_URL);
     await independent.locator("#token").fill(process.env.DEMO_OTHER_EXPERT);
@@ -295,6 +390,12 @@ async function main() {
     await shot("02-dashboard");
     await nav("dossiers");
     await shot("03-dossiers");
+    const duration = await page.evaluate(() => performance.getEntriesByType("resource").map(entry =>
+      ({url: new URL(entry.name, location.href).pathname, ms: Math.round(entry.duration)})));
+    for (const [label, pattern] of Object.entries({source: /\/page\/1$/, workbook: /\/workbook$/, agent: /\/agent$/})) {
+      const sample = duration.filter(e => pattern.test(e.url)).map(e => e.ms).sort((a,b) => a-b);
+      if (sample.length) console.log("Resource timing (ms):", label, "samples", sample.length, "median", sample[Math.floor(sample.length/2)]);
+    }
     console.log("Acceptance timing (seconds):", JSON.stringify(timings));
     if (axe) console.log("Axe WCAG A/AA checks passed:", [...checks].join(", "));
 
