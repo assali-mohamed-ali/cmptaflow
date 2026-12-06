@@ -143,13 +143,22 @@ def assess_intake(request, period):
     if not isinstance(request, str) or not request.strip() or len(request) > 512:
         raise ValueError("Use an accounting request of at most 512 characters")
     result = choose_action({
-        "task": "Intake classification. Accept requests to review invoices, investigate invoice fraud, "
-                "or generate invoice-based accounting reports. Ask for clarification when unrelated or unsupported.",
+        "task": (
+            "Classify the final deliverable requested by the accountant. Apply these rules in order. "
+            "If a report, Excel workbook, accounting statements or accounting summary is requested, "
+            "choose accounting_report even if verification or suspicious transactions are also mentioned. "
+            "Example: 'Analyse ces factures, détecte les opérations suspectes et prépare le classeur "
+            "comptable de décembre.' -> accounting_report. For investigation of fraud, duplicates, "
+            "or bank account changes only, choose fraud_review. Example: 'Recherche les doublons et les "
+            "changements suspects de RIB.' -> fraud_review. For document verification only, choose "
+            "invoice_review. Example: 'Vérifie les informations de cette facture.' -> invoice_review. "
+            "Set action to the matching deliverable code. Use unsupported for unrelated requests."
+        ),
         "request": request, "period": str(period)[:7],
-    }, ("accept_invoice_work", "request_clarification"))
-    if result.action == "request_clarification":
-        raise ValueError("Clarify which invoice review, fraud check, or accounting report you need")
-    return result.intent
+    }, ("accounting_report", "fraud_review", "invoice_review", "unsupported"))
+    if result.action == "unsupported":
+        raise ValueError("Précisez si vous souhaitez vérifier une facture, rechercher des anomalies ou produire un rapport comptable.")
+    return result.action
 
 
 STAGES = {
@@ -186,8 +195,8 @@ class Agent:
 
     def _snapshot(self, token, case_id):
         snapshot = self.workflow.snapshot(token, case_id)
-        if snapshot["role"] != "reviewer":
-            raise AccessDenied("Only a reviewer can run the case coordinator")
+        if snapshot["role"] != "expert_comptable":
+            raise AccessDenied("Only an expert can run the case coordinator")
         return snapshot
 
     def _key(self, case_id):
@@ -270,9 +279,11 @@ class Agent:
         def observe(state: AgentState):
             case = self._snapshot(token, case_id)
             stage = case["state"]
-            if stage in ("intake", "review"):
+            if stage == case["plan"]["completion"]:
+                allowed = ("finish",)
+            elif stage in ("intake", "review"):
                 ready = case["invoices"] and all(item["verified"] for item in case["invoices"])
-                if case["missing_roles"]:
+                if not case["invoices"] or case["missing_roles"]:
                     allowed = ("request_documents", "inspect_missing_fields")
                 elif ready:
                     allowed = ("complete_verification",)
@@ -293,6 +304,7 @@ class Agent:
                 "stage": stage, "version": case["version"], "period": case["period"],
                 "missing_roles": [str(role) for role in case["missing_roles"]], "missing_fields": len(case["plan"]["missing_fields"]),
                 "allowed": list(allowed), "plan": list(case["plan"]["steps"]),
+                "intent": case["assessed_intent"],
                 "document_ids": [item["id"] for item in case["invoices"][:100]],
                 "digest": approved["digest"] if approved else None, "workbook": workbook["digest"] if workbook else None,
                 "pending": None,
@@ -306,6 +318,8 @@ class Agent:
                 snapshot = self._snapshot(token, case_id)
                 context["request"] = snapshot["request"][:512]
                 context["assessed_intent"] = snapshot["assessed_intent"]
+            if len(state["allowed"]) == 1:
+                return {"action": state["allowed"][0], "turn_count": state["turn_count"] + 1}
             try:
                 decision = self.selector(context, tuple(state["allowed"]))
                 decision = Decision.model_validate(decision)
@@ -313,7 +327,7 @@ class Agent:
                 return {"error": "invalid_local_action", "action": ""}
             if decision.action not in state["allowed"]:
                 return {"error": "unavailable_action", "action": ""}
-            return {"action": decision.action, "intent": decision.intent, "turn_count": state["turn_count"] + 1}
+            return {"action": decision.action, "turn_count": state["turn_count"] + 1}
 
         def act(state: AgentState):
             action = state["action"]
@@ -323,7 +337,7 @@ class Agent:
                 # Re-observe the authoritative state instead of replaying a write.
                 return {"pending": None}
             pending = GATES.get(action)
-            if action == "inspect_missing_fields" and state["missing_roles"]:
+            if action == "inspect_missing_fields" and (state["missing_roles"] or not state["document_ids"]):
                 pending = "missing_documents"
             status = "waiting" if pending else "completed"
             trace = {"tool": action, "stage": state["stage"], "version": case["version"], "status": status}

@@ -18,10 +18,10 @@ class AgentTests(unittest.TestCase):
         self.path = Path(data.name) / "case.sqlite"
         self.key = b"M" * 32
         self.store = Workflow(self.path, self.key)
-        self.reviewer = self.store.provision(client_id="demo", actor="reviewer", role="reviewer")
-        self.foreign = self.store.provision(client_id="elsewhere", actor="reviewer", role="reviewer")
-        self.client = self.store.provision(client_id="demo", actor="requester", role="client")
-        self.case = self.store.create_case(self.client, request="Identify suspicious invoices for a workbook", period="2026-12")
+        self.reviewer = self.store.provision(workspace="demo", actor="reviewer")
+        self.foreign = self.store.provision(workspace="elsewhere", actor="reviewer")
+        self.company = self.store.create_company(self.reviewer, "Agent test company")
+        self.case = self.store.create_case(self.reviewer, company_id=self.company, request="Identify suspicious invoices for a workbook", period="2026-12")
 
     @staticmethod
     def select(context, allowed):
@@ -43,7 +43,7 @@ class AgentTests(unittest.TestCase):
         ids = []
         for version, role in enumerate(("purchase", "sale"), 1):
             ids.append(self.store.upload_json(
-                self.client, self.case, expected_version=version, body=(FIXTURES / f"{role}-invoice.json").read_bytes(),
+                self.reviewer, self.case, expected_version=version, body=(FIXTURES / f"{role}-invoice.json").read_bytes(),
                 role=role,
             ))
         review = self.advance(agent)
@@ -60,12 +60,12 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(events.count("fraud.screened"), 1)
         self.assertNotIn(b"Identify suspicious", self.path.with_name("case.sqlite.agent.sqlite").read_bytes())
 
-    def test_cross_client_and_model_approval_bypass_are_rejected(self):
+    def test_cross_workspace_and_model_approval_bypass_are_rejected(self):
         def bad_selector(context, allowed):
             return Decision(action="approve_analysis", intent="accounting_report")
 
         agent = Agent(self.store, bad_selector)
-        for token in (self.foreign, self.client):
+        for token in (self.foreign, "revoked-token"):
             with self.assertRaises(AccessDenied):
                 agent.advance(token, self.case, expected_version=1, provider="local")
         with self.assertRaises(Conflict):
@@ -86,10 +86,10 @@ class AgentTests(unittest.TestCase):
             ))
 
     def test_model_intake_can_classify_request_without_an_invoice_keyword(self):
-        with patch("app.agent.choose_action", return_value=Decision(action="accept_invoice_work", intent="accounting_report")):
+        with patch("app.agent.choose_action", return_value=Decision(action="accounting_report", intent="accounting_report")):
             intent = assess_intake("Prepare the December ledger summary", "2026-12")
         new_case = self.store.create_case(
-            self.client, request="Prepare the December ledger summary", period="2026-12", assessed_intent=intent,
+            self.reviewer, company_id=self.company, request="Prepare the December ledger summary", period="2026-12", assessed_intent=intent,
         )
         self.assertEqual(self.store.snapshot(self.reviewer, new_case)["assessed_intent"], "accounting_report")
 
@@ -104,3 +104,41 @@ class AgentTests(unittest.TestCase):
             agent._execute_case_tool(
                 "release_workbook", self.reviewer, self.case, command={"expected_version": 1}, provider="local",
             )
+
+
+    def test_short_intents_complete_with_one_direction_without_workbook_or_privacy(self):
+        for intent, completion in (("invoice_review", "verified"), ("fraud_review", "fraud_complete")):
+            with self.subTest(intent=intent):
+                self.case = self.store.create_case(
+                    self.reviewer, company_id=self.company, request="Review the invoice", period="2026-12", assessed_intent=intent,
+                )
+                agent = Agent(self.store, self.select)
+                self.assertEqual(self.advance(agent)["pending"], "missing_documents")
+                invoice = self.store.upload_json(
+                    self.reviewer, self.case, expected_version=1, body=(FIXTURES / "sale-invoice.json").read_bytes(),
+                    role="sale",
+                )
+                self.assertEqual(self.advance(agent)["pending"], "invoice_verification")
+                shown = self.store.inspect_invoice(self.reviewer, self.case, invoice)
+                self.store.approve_invoice(self.reviewer, self.case, invoice, expected_version=shown["case_version"],
+                                           revision=shown["invoice"]["revision"], digest=shown["digest"])
+                result = self.advance(agent)
+                if intent == "fraud_review":
+                    self.assertEqual(result["pending"], "fraud_dispositions")
+                    report = self.store.fraud_report(self.reviewer, self.case)
+                    self.assertIn("duplicate", " ".join(finding["rule"] for finding in report["findings"]))
+                    for finding in report["findings"]:
+                        version = self.store.snapshot(self.reviewer, self.case)["version"]
+                        self.store.record_disposition(
+                            self.reviewer, self.case, expected_version=version, finding_id=finding["id"],
+                            decision="exclude", reason="Duplicate synthetic invoice",
+                        )
+                    result = self.advance(agent)
+                self.assertEqual(result["intent"], intent)
+                self.assertEqual(result["stage"], completion)
+                self.assertIsNone(result["pending"])
+                version = self.store.snapshot(self.reviewer, self.case)["version"]
+                with self.assertRaises((Conflict, ValueError)):
+                    self.store.prepare_privacy(self.reviewer, self.case, expected_version=version)
+                with self.assertRaises((Conflict, ValueError)):
+                    self.store.download_workbook(self.reviewer, self.case)

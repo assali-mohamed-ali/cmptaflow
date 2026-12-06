@@ -49,25 +49,38 @@ class Plan:
     steps: tuple[str, ...]
     missing_fields: tuple[tuple[str, str], ...]
     clarification: str | None
+    approvals: tuple[str, ...]
+    completion: str
     suggested_mode: AnalysisMode = AnalysisMode.LOCAL
 
 
-def plan(request: str, period: str, invoices: tuple[Invoice, ...], *, case_id: str, client_id: str, assessed=False) -> Plan:
-    intake = ingestion.plan_intake(request, period, invoices, case_id=case_id, client_id=client_id, assessed=assessed)
+def plan(request: str, period: str, invoices: tuple[Invoice, ...], *, case_id: str, client_id: str, assessed=False, intent=None) -> Plan:
+    intake = ingestion.plan_intake(request, period, invoices, case_id=case_id, client_id=client_id,
+                                  assessed=assessed, intent=intent)
     missing = tuple(
         (invoice.id, evidence.field) for invoice in invoices for evidence in invoice.evidence
         if evidence.status in (Observation.MISSING, Observation.UNCERTAIN)
         and evidence.field in ("/reference", "/issued_on", "/totals/net", "/totals/vat", "/totals/gross")
     )
     clarification = None
-    if intake.missing_roles:
-        clarification = "Attach the missing invoice roles to this case."
+    if not invoices:
+        clarification = "Ajoutez au moins une facture au dossier."
+    elif intake.missing_roles:
+        clarification = "Ajoutez les pièces d’achat ou de vente manquantes pour établir le rapport."
     elif missing:
-        clarification = "Compare the flagged invoice fields against the original sources."
-    return Plan(intake, (
+        clarification = "Comparez les champs signalés avec les pièces originales."
+    steps = (
         "verify", "tokenize", "screen_fraud", "review_privacy", "approve_analysis",
         "validate_analysis", "review_workbook", "release_workbook",
-    ), missing, clarification)
+    )
+    approvals = ("invoice_verification", "fraud_dispositions", "privacy_approval",
+                 "model_and_restoration_approval", "report_approval", "exact_workbook_release")
+    completion = "released"
+    if intent == "invoice_review":
+        steps, approvals, completion = steps[:1], approvals[:1], "verified"
+    elif intent == "fraud_review":
+        steps, approvals, completion = steps[:3], approvals[:2], "fraud_complete"
+    return Plan(intake, steps, missing, clarification, approvals, completion)
 
 
 @dataclass(frozen=True, slots=True)

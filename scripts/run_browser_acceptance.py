@@ -10,6 +10,7 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 from openpyxl import load_workbook
 
+from app.reports import SHEETS
 from app.web import WorkspaceServer, make_app
 from app.workflow import Workflow
 from scripts.render_invoice_fixtures import generate
@@ -31,7 +32,7 @@ def main():
         scratch = Path(directory)
         generate(scratch / "fixtures")
         workflow = Workflow(scratch / "acceptance.sqlite", os.urandom(32))
-        reviewer = workflow.provision(client_id="synthetic-demo", actor="simulated reviewer", role="reviewer")
+        reviewer = workflow.provision(workspace="synthetic-demo", actor="synthetic expert")
         with make_server("127.0.0.1", 0, make_app(workflow), WorkspaceServer, QuietRequests) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -51,10 +52,17 @@ def main():
         workbook = load_workbook(workbook_file, read_only=True)
         try:
             overview = dict(workbook["Overview"].values)
-            if len(workbook.sheetnames) != 7 or (
+            if tuple(workbook.sheetnames) != SHEETS or (
                 overview["total_debits"], overview["total_credits"], overview["invoice_profit"]
             ) != (357, 357, 100):
                 raise ValueError("The downloaded report does not match the accounting oracle")
+            invoice_rows = tuple(workbook["Verified invoices"].values)[1:]
+            posted = {(net, vat, gross) for _, _, _, net, vat, gross, *_ in invoice_rows if net is not None}
+            if len(invoice_rows) != 3 or sum(row[3] is None for row in invoice_rows) != 1 or posted != {(100, 19, 119), (200, 38, 238)} or not any(
+                measure == "TVA nette TND" and value == 19
+                for _, measure, value in tuple(workbook["Statements"].values)[1:]
+            ):
+                raise ValueError("The workbook amounts or net VAT do not match the accounting oracle")
             if any(cell.data_type == "f" for sheet in workbook for row in sheet for cell in row):
                 raise ValueError("The downloaded report contains a formula")
         finally:

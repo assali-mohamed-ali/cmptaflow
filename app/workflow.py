@@ -32,9 +32,10 @@ class Conflict(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Session:
-    client_id: str
+    expert_id: str
+    workspace_id: str
     actor: str
-    role: str
+    role: str = "expert_comptable"
 
 
 SCHEMA = """
@@ -47,6 +48,24 @@ CREATE TABLE IF NOT EXISTS cases(
     request BLOB NOT NULL, state TEXT NOT NULL, version INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS cases_by_client ON cases(client_id, id);
+CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS experts(
+    id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+    actor TEXT NOT NULL, UNIQUE(workspace_id, actor)
+);
+CREATE TABLE IF NOT EXISTS expert_sessions(
+    token_hash TEXT PRIMARY KEY, expert_id TEXT NOT NULL REFERENCES experts(id)
+);
+CREATE TABLE IF NOT EXISTS companies(
+    id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS company_access(
+    expert_id TEXT NOT NULL REFERENCES experts(id), company_id TEXT NOT NULL REFERENCES companies(id),
+    PRIMARY KEY(expert_id, company_id)
+);
+CREATE TABLE IF NOT EXISTS dossiers(
+    case_id TEXT PRIMARY KEY REFERENCES cases(id), company_id TEXT NOT NULL REFERENCES companies(id)
+);
 CREATE TABLE IF NOT EXISTS case_intents(
     case_id TEXT PRIMARY KEY REFERENCES cases(id),
     intent TEXT NOT NULL CHECK (intent IN ('accounting_report','fraud_review','invoice_review'))
@@ -145,13 +164,13 @@ class Workflow:
         self.cipher = AESGCM(key)
         with self._transaction(write=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 2:
+            if version > 3:
                 raise ValueError("This database requires a newer ComptaFlow version")
             for statement in SCHEMA.strip().split(";"):
                 if statement.strip():
                     db.execute(statement)
-            if version < 2:
-                db.execute("PRAGMA user_version = 2")
+            if version < 3:
+                db.execute("PRAGMA user_version = 3")
 
     @contextmanager
     def _transaction(self, *, write=False):
@@ -168,28 +187,87 @@ class Workflow:
         finally:
             db.close()
 
-    def provision(self, *, client_id, actor, role):
+    def provision(self, *, workspace, actor):
         """Create a high-entropy session from the trusted local operator console."""
-        for label in (client_id, actor):
+        for label in (workspace, actor):
             if not isinstance(label, str) or not label.strip() or len(label) > 128:
-                raise ValueError("Client and actor labels must contain 1 to 128 characters")
-        if role not in ("client", "reviewer", "worker"):
-            raise ValueError("Unknown role")
+                raise ValueError("Workspace and expert labels must contain 1 to 128 characters")
         token = secrets.token_urlsafe(32)
         with self._transaction(write=True) as db:
-            db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (_token_hash(token), client_id, actor, role))
+            db.execute("INSERT OR IGNORE INTO workspaces VALUES (?)", (workspace,))
+            db.execute("INSERT OR IGNORE INTO experts VALUES (?, ?, ?)", (str(uuid4()), workspace, actor))
+            expert = db.execute("SELECT id FROM experts WHERE workspace_id = ? AND actor = ?", (workspace, actor)).fetchone()
+            db.execute("INSERT INTO expert_sessions VALUES (?, ?)", (_token_hash(token), expert["id"]))
         return token
 
     @staticmethod
-    def _session(db, token, roles):
-        row = db.execute("SELECT * FROM sessions WHERE token_hash = ?", (_token_hash(token),)).fetchone()
-        if row is None or row["role"] not in roles:
+    def _session(db, token):
+        row = db.execute(
+            "SELECT e.* FROM experts e JOIN expert_sessions s ON s.expert_id = e.id WHERE s.token_hash = ?",
+            (_token_hash(token),),
+        ).fetchone()
+        if row is None:
             raise AccessDenied("This session is not permitted to perform the action")
-        return Session(row["client_id"], row["actor"], row["role"])
+        return Session(row["id"], row["workspace_id"], row["actor"])
+
+    @staticmethod
+    def _company(db, session, company_id):
+        row = db.execute(
+            """SELECT c.* FROM companies c JOIN company_access a ON a.company_id = c.id
+               WHERE c.id = ? AND c.workspace_id = ? AND a.expert_id = ?""",
+            (company_id, session.workspace_id, session.expert_id),
+        ).fetchone()
+        if row is None:
+            raise AccessDenied("Company is unavailable")
+        return row
+
+    def create_company(self, token, name):
+        if not isinstance(name, str) or not name.strip() or len(name) > 128:
+            raise ValueError("Enter a company name of at most 128 characters")
+        with self._transaction(write=True) as db:
+            session = self._session(db, token)
+            return self._insert_company(db, session, name.strip())
+
+    @staticmethod
+    def _insert_company(db, session, name):
+        company_id = str(uuid4())
+        db.execute("INSERT INTO companies VALUES (?, ?, ?)", (company_id, session.workspace_id, name))
+        db.execute("INSERT INTO company_access VALUES (?, ?)", (session.expert_id, company_id))
+        return company_id
+
+    def list_companies(self, token):
+        with self._transaction() as db:
+            session = self._session(db, token)
+            return [dict(row) for row in db.execute(
+                """SELECT c.id, c.name FROM companies c JOIN company_access a ON a.company_id = c.id
+                   WHERE c.workspace_id = ? AND a.expert_id = ? ORDER BY c.name, c.id""",
+                (session.workspace_id, session.expert_id),
+            )]
+
+    def adopt_legacy_dossier(self, *, workspace, expert, company_id, case_id):
+        """Explicitly attach an unassigned legacy dossier from the trusted local console."""
+        with self._transaction(write=True) as db:
+            row = db.execute("SELECT id FROM experts WHERE workspace_id = ? AND actor = ?", (workspace, expert)).fetchone()
+            if row is None:
+                raise AccessDenied("Provision this expert before assigning a dossier")
+            session = Session(row["id"], workspace, expert)
+            self._company(db, session, company_id)
+            case = db.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
+            if case is None or db.execute("SELECT 1 FROM dossiers WHERE case_id = ?", (case_id,)).fetchone():
+                raise Conflict("Dossier is unavailable for legacy assignment")
+            self._request(case)
+            db.execute("INSERT INTO dossiers VALUES (?, ?)", (case_id, company_id))
+            self._audit(db, case_id, session, case["version"], "dossier.legacy_assigned", company_id)
 
     @staticmethod
     def _case(db, session, case_id, expected_version=_UNSET, *, states=None):
-        row = db.execute("SELECT * FROM cases WHERE id = ? AND client_id = ?", (case_id, session.client_id)).fetchone()
+        row = db.execute(
+            """SELECT ledger.*, d.company_id, c.name AS company_name FROM cases ledger
+               JOIN dossiers d ON d.case_id = ledger.id JOIN companies c ON c.id = d.company_id
+               JOIN company_access a ON a.company_id = c.id
+               WHERE ledger.id = ? AND c.workspace_id = ? AND a.expert_id = ?""",
+            (case_id, session.workspace_id, session.expert_id),
+        ).fetchone()
         if row is None:
             raise AccessDenied("Case is unavailable")
         if expected_version is not _UNSET and (
@@ -290,6 +368,7 @@ class Workflow:
         invoices = [self._invoice(db, case, row) for row in documents]
         revisions = verification.require_verified(
             invoices, self._approvals(db, case), case_id=case["id"], client_id=case["client_id"],
+            required_roles=ingestion.roles_for(self._intent(db, case)),
         )
         records = []
         for invoice, document in zip(invoices, documents):
@@ -324,19 +403,21 @@ class Workflow:
             ))
         return findings, tuple(dispositions), report["insufficient_history"], version
 
-    def create_case(self, token, *, request, period, assessed_intent=None):
+    def create_case(self, token, *, request, period, company_id, assessed_intent=None):
         if not isinstance(period, str):
             raise ValueError("Choose a period in YYYY-MM format")
         case_id = str(uuid4())
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("client", "reviewer"))
-            ingestion.plan_intake(request, period, (), client_id=session.client_id, case_id=case_id,
-                                  assessed=assessed_intent is not None)
-            encrypted = self._seal(request.encode(), session.client_id, case_id, "request")
+            session = self._session(db, token)
+            self._company(db, session, company_id)
+            ingestion.plan_intake(request, period, (), client_id=company_id, case_id=case_id,
+                                  assessed=assessed_intent is not None, intent=assessed_intent)
+            encrypted = self._seal(request.encode(), company_id, case_id, "request")
             db.execute(
                 "INSERT INTO cases VALUES (?, ?, ?, ?, 'intake', 1)",
-                (case_id, session.client_id, period, encrypted),
+                (case_id, company_id, period, encrypted),
             )
+            db.execute("INSERT INTO dossiers VALUES (?, ?)", (case_id, company_id))
             if assessed_intent is not None:
                 db.execute("INSERT INTO case_intents VALUES (?, ?)", (case_id, assessed_intent))
             self._audit(db, case_id, session, 1, "case.created")
@@ -344,22 +425,30 @@ class Workflow:
 
     def list_cases(self, token):
         with self._transaction() as db:
-            session = self._session(db, token, ("client", "reviewer"))
+            session = self._session(db, token)
             return [dict(row) for row in db.execute(
-                "SELECT id, period, state, version FROM cases WHERE client_id = ? ORDER BY rowid DESC",
-                (session.client_id,),
+                """SELECT ledger.id, ledger.period, ledger.state, ledger.version, c.id AS company_id,
+                          c.name AS company_name FROM cases ledger JOIN dossiers d ON d.case_id=ledger.id
+                   JOIN companies c ON c.id=d.company_id JOIN company_access a ON a.company_id=c.id
+                   WHERE a.expert_id=? AND c.workspace_id=? ORDER BY ledger.rowid DESC""",
+                (session.expert_id, session.workspace_id),
             )]
+
+    @staticmethod
+    def _intent(db, case):
+        row = db.execute("SELECT intent FROM case_intents WHERE case_id = ?", (case["id"],)).fetchone()
+        return row["intent"] if row else "accounting_report"
 
     def snapshot(self, token, case_id):
         with self._transaction() as db:
-            session = self._session(db, token, ("client", "reviewer"))
+            session = self._session(db, token)
             case = self._case(db, session, case_id)
             case_request = self._request(case)
             invoices = [self._invoice(db, case, row) for row in self._documents(db, case_id)]
-            assessed = db.execute("SELECT intent FROM case_intents WHERE case_id = ?", (case_id,)).fetchone()
+            intent = self._intent(db, case)
             plan = local_agent.plan(
-                case_request, case["period"], invoices, client_id=session.client_id, case_id=case_id,
-                assessed=assessed is not None,
+                case_request, case["period"], invoices, client_id=case["client_id"], case_id=case_id,
+                assessed=True, intent=intent,
             )
             approvals = {(a.invoice_id, a.revision): a.invoice_digest for a in self._approvals(db, case)}
             summary = []
@@ -372,16 +461,17 @@ class Workflow:
                 })
             return {
                 "id": case_id, "request": case_request, "period": case["period"], "role": session.role,
+                "company_id": case["company_id"], "company_name": case["company_name"],
                 "version": case["version"], "state": case["state"],
                 "missing_roles": plan.intake.missing_roles, "invoices": summary,
-                "plan": asdict(plan), "assessed_intent": assessed["intent"] if assessed else None,
+                "plan": asdict(plan), "assessed_intent": intent,
             }
 
     def suggest_correction(self, token, case_id, invoice_id, *, field):
         if not isinstance(field, str):
             raise ValueError("Choose an invoice field")
         with self._transaction() as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, states=("review",))
             document = self._document(db, case_id, invoice_id)
             invoice = self._invoice(db, case, document)
@@ -398,31 +488,31 @@ class Workflow:
         if role not in ingestion.REQUIRED:
             raise ValueError("Choose a purchase or sale role")
         with self._transaction() as db:
-            session = self._session(db, token, ("client", "reviewer"))
-            self._case(db, session, case_id, expected_version, states=("intake", "review"))
+            session = self._session(db, token)
+            case = self._case(db, session, case_id, expected_version, states=("intake", "review"))
         document_id = str(uuid4())
-        scope = {"case_id": case_id, "client_id": session.client_id, "document_id": document_id, "expected_role": role}
+        scope = {"case_id": case_id, "client_id": case["client_id"], "document_id": document_id, "expected_role": role}
         invoice, extraction = document_formats.ingest_document(body, kind, **scope)
         digest = _digest(body)
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("client", "reviewer"))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("intake", "review"))
             existing = db.execute(
                 "SELECT invoice_id FROM documents WHERE case_id = ? AND digest = ?", (case_id, digest),
             ).fetchone()
             if existing is not None:
                 raise Conflict("This document is already attached to the case")
-            encrypted = self._seal(body, session.client_id, case_id, "source", document_id)
+            encrypted = self._seal(body, case["client_id"], case_id, "source", document_id)
             db.execute("INSERT INTO documents VALUES (?, ?, ?, ?, ?)", (case_id, document_id, invoice.id, encrypted, digest))
             if extraction is not None:
-                mapped = self._seal(json.dumps(extraction).encode(), session.client_id, case_id, "extraction", document_id)
+                mapped = self._seal(json.dumps(extraction).encode(), case["client_id"], case_id, "extraction", document_id)
                 db.execute("INSERT INTO extractions VALUES (?, ?, ?)", (case_id, document_id, mapped))
             self._change(db, case, session, "review", "document.uploaded", document_id, digest)
             return invoice.id
 
     def inspect_invoice(self, token, case_id, invoice_id):
         with self._transaction() as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id)
             document = self._document(db, case_id, invoice_id)
             invoice = self._invoice(db, case, document)
@@ -436,7 +526,7 @@ class Workflow:
 
     def invoice_page(self, token, case_id, invoice_id, page):
         with self._transaction() as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id)
             document = self._document(db, case_id, invoice_id)
             extracted = self._extraction(db, case, document)
@@ -449,7 +539,7 @@ class Workflow:
         if type(revision) is not int or not isinstance(field, str):
             raise ValueError("A current revision and correction field are required")
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             states = (
                 "review", *(state for state in POST_VERIFICATION_STATES if state not in ("analysis_sending", "released")),
             )
@@ -461,7 +551,7 @@ class Workflow:
             correction = asdict(revised.corrections[-1])
             correction["corrected_at"] = correction["corrected_at"].isoformat()
             encrypted = self._seal(
-                json.dumps(correction).encode(), session.client_id, case_id, "correction", invoice_id, revised.revision,
+                json.dumps(correction).encode(), case["client_id"], case_id, "correction", invoice_id, revised.revision,
             )
             db.execute("INSERT INTO corrections VALUES (?, ?, ?, ?)", (case_id, invoice_id, revised.revision, encrypted))
             self._change(db, case, session, "review", "invoice.corrected", invoice_id, verification.invoice_digest(revised))
@@ -471,7 +561,7 @@ class Workflow:
         if type(revision) is not int or not isinstance(digest, str):
             raise ValueError("A current revision and its digest are required")
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("review",))
             invoice = self._invoice(db, case, self._document(db, case_id, invoice_id))
             approval = verification.approve(invoice, expected_revision=revision, expected_digest=digest, reviewer=session.actor)
@@ -485,33 +575,39 @@ class Workflow:
 
     def complete_verification(self, token, case_id, *, expected_version):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("review",))
             invoices = [self._invoice(db, case, row) for row in self._documents(db, case_id)]
-            verification.require_verified(invoices, self._approvals(db, case), case_id=case_id, client_id=session.client_id)
+            verification.require_verified(
+                invoices, self._approvals(db, case), case_id=case_id, client_id=case["client_id"],
+                required_roles=ingestion.roles_for(self._intent(db, case)),
+            )
             return self._change(db, case, session, "verified", "case.verified")
 
     def screen_fraud(self, token, case_id, *, expected_version):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("verified",))
+            if self._intent(db, case) == "invoice_review":
+                raise Conflict("The invoice verification task is already complete")
             current, _ = self._verified_records(db, case)
             map_version = case["version"] + 1
             mapping = privacy.local_identity_map(
                 (record.invoice for record in current), key=self.key,
-                case_id=case_id, client_id=session.client_id, revision=map_version,
+                case_id=case_id, client_id=case["client_id"], revision=map_version,
             )
             db.execute("INSERT INTO local_identity_maps VALUES (?, ?, ?)", (case_id, map_version, mapping))
             self._audit(db, case_id, session, map_version, "privacy.tokenized", digest=_digest(mapping))
             history = []
             markers = ",".join("?" for _ in POST_VERIFICATION_STATES)
             for prior in db.execute(
-                f"SELECT * FROM cases WHERE client_id = ? AND id <> ? AND state IN ({markers}) ORDER BY rowid",
-                (session.client_id, case_id, *POST_VERIFICATION_STATES),
+                f"""SELECT ledger.* FROM cases ledger JOIN dossiers d ON d.case_id=ledger.id
+                    WHERE d.company_id=? AND ledger.id<>? AND ledger.state IN ({markers}) ORDER BY ledger.rowid""",
+                (case["company_id"], case_id, *POST_VERIFICATION_STATES),
             ):
                 records, _ = self._verified_records(db, prior)
-                history.extend(records)
-            scope = {"client_id": session.client_id, "case_id": case_id}
+                history.extend(replace(record, invoice=replace(record.invoice, client_id=case["client_id"])) for record in records)
+            scope = {"client_id": case["client_id"], "case_id": case_id}
             history_result = fraud_history.screen_history(current, history, **scope)
             findings = (*fraud.screen(current, history=history, **scope), *history_result.findings)
             body = json.dumps({
@@ -520,13 +616,13 @@ class Workflow:
             }).encode()
             version = self._change(db, case, session, "fraud_review", "fraud.screened", digest=_digest(body))
             db.execute("INSERT INTO screenings VALUES (?, ?, ?)", (
-                case_id, version, self._seal(body, session.client_id, case_id, "screening", version),
+                case_id, version, self._seal(body, case["client_id"], case_id, "screening", version),
             ))
             return version
 
     def fraud_report(self, token, case_id):
         with self._transaction() as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, states=(
                 "fraud_review", "fraud_complete", "privacy_review", "privacy_approved",
             ))
@@ -543,7 +639,7 @@ class Workflow:
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 512:
             raise ValueError("A disposition requires a reason of at most 512 characters")
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("fraud_review",))
             findings, dispositions, _, screening_version = self._screening(db, case)
             if finding_id not in {finding.id for finding in findings}:
@@ -551,13 +647,13 @@ class Workflow:
             if finding_id in {item.finding_id for item in dispositions}:
                 raise Conflict("A disposition is already recorded for this finding")
             body = json.dumps(asdict(fraud.Disposition(finding_id, decision, session.actor, reason))).encode()
-            encrypted = self._seal(body, session.client_id, case_id, "screening", screening_version, finding_id)
+            encrypted = self._seal(body, case["client_id"], case_id, "screening", screening_version, finding_id)
             db.execute("INSERT INTO dispositions VALUES (?, ?, ?, ?)", (case_id, screening_version, finding_id, encrypted))
             return self._change(db, case, session, "fraud_review", "fraud.disposition", finding_id, _digest(body))
 
     def complete_fraud_review(self, token, case_id, *, expected_version):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("fraud_review",))
             findings, dispositions, _, _ = self._screening(db, case)
             fraud.posting_exclusions(findings, dispositions)
@@ -565,8 +661,10 @@ class Workflow:
 
     def prepare_privacy(self, token, case_id, *, expected_version):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("fraud_complete",))
+            if self._intent(db, case) != "accounting_report":
+                raise Conflict("The fraud investigation task is already complete")
             records, revisions = self._verified_records(db, case)
             findings, dispositions, _, screening_version = self._screening(db, case)
             exclusions = fraud.posting_exclusions(findings, dispositions)
@@ -580,24 +678,24 @@ class Workflow:
                 # Rebuild only from the exact revisions that still verify.
                 rebuilt = privacy.local_identity_map(
                     (record.invoice for record in records), key=self.key, case_id=case_id,
-                    client_id=session.client_id, revision=screening_version,
+                    client_id=case["client_id"], revision=screening_version,
                 )
                 db.execute("INSERT INTO local_identity_maps VALUES (?, ?, ?)", (case_id, screening_version, rebuilt))
                 self._audit(db, case_id, session, case["version"], "privacy.map_migrated", digest=_digest(rebuilt))
                 sealed_map = {"body": rebuilt}
             initial = privacy.decrypt_map(
-                self.key, sealed_map["body"], client_id=session.client_id, case_id=case_id, revision=screening_version,
+                self.key, sealed_map["body"], client_id=case["client_id"], case_id=case_id, revision=screening_version,
             )
             mapped_revisions = {(item["value"], item.get("revision")) for item in initial.values() if item["type"] == "invoice"}
             if mapped_revisions != revisions:
                 raise Conflict("The initial identity map does not match the verified case")
             version = case["version"] + 1
             draft = privacy.build_draft(
-                (record.invoice for record in records), client_id=session.client_id, case_id=case_id, revision=version,
+                (record.invoice for record in records), client_id=case["client_id"], case_id=case_id, revision=version,
                 key=self.key, verified_revisions=revisions, exclusions=exclusions,
                 reviewed_findings=((finding.rule, decisions[finding.id], finding.invoices) for finding in findings),
             )
-            encrypted = self._seal(draft.body, session.client_id, case_id, "privacy", version)
+            encrypted = self._seal(draft.body, case["client_id"], case_id, "privacy", version)
             db.execute("INSERT INTO privacy_drafts VALUES (?, ?, ?, ?, ?)", (
                 case_id, version, draft.digest, encrypted, draft.encrypted_map,
             ))
@@ -611,20 +709,20 @@ class Workflow:
 
     def privacy_preview(self, token, case_id):
         with self._transaction() as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, states=("privacy_review", "privacy_approved"))
             row = self._privacy_draft(db, case_id)
-            body = self._open(row["body"], session.client_id, case_id, "privacy", row["version"])
+            body = self._open(row["body"], case["client_id"], case_id, "privacy", row["version"])
             if _digest(body) != row["digest"]:
                 raise Conflict("Stored projection does not match its recorded digest")
             return {"version": case["version"], "digest": row["digest"], "body": body.decode("ascii")}
 
     def approve_privacy(self, token, case_id, *, expected_version, digest):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("privacy_review",))
             row = self._privacy_draft(db, case_id)
-            body = self._open(row["body"], session.client_id, case_id, "privacy", row["version"])
+            body = self._open(row["body"], case["client_id"], case_id, "privacy", row["version"])
             if digest != row["digest"] or _digest(body) != row["digest"]:
                 raise Conflict("The reviewed projection does not match the current digest")
             return self._change(db, case, session, "privacy_approved", "privacy.approved", digest=digest)
@@ -664,7 +762,7 @@ class Workflow:
     def prepare_analysis(self, token, case_id, *, expected_version, mode):
         mode = AnalysisMode(mode)
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=(
                 "privacy_approved", "analysis_invalid", "analysis_uncertain",
             ))
@@ -677,7 +775,7 @@ class Workflow:
                 mode, model_dispatch.load_config(), expected, findings, (record.invoice for record in records),
             )
             digest = _digest(body)
-            encrypted = self._seal(body, session.client_id, "analysis-request", case_id, draft["version"], attempt)
+            encrypted = self._seal(body, case["client_id"], "analysis-request", case_id, draft["version"], attempt)
             db.execute(
                 """INSERT INTO analysis_attempts(case_id, projection_version, attempt, mode, destination,
                    model, timeout, digest, request) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -688,7 +786,7 @@ class Workflow:
 
     def analysis_preview(self, token, case_id):
         with self._transaction() as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, states=(
                 "analysis_review", "analysis_approved", "analysis_sending", "analysis_invalid",
                 "analysis_uncertain", "analysis_validated",
@@ -713,7 +811,7 @@ class Workflow:
         ):
             raise ValueError("Unsupported identity restoration fields")
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("analysis_review",))
             row = self._attempt(db, self._privacy_draft(db, case_id))
             self._attempt_request(case, row)
@@ -731,7 +829,7 @@ class Workflow:
 
     def run_analysis(self, token, case_id, *, expected_version, api_key=None, expected_mode=None):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("analysis_approved",))
             draft, records, expected, findings = self._analysis_inputs(db, case)
             row = self._attempt(db, draft)
@@ -781,12 +879,12 @@ class Workflow:
             state = "analysis_validated"
 
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, reserved, states=("analysis_sending",))
             digest = None
             if raw is not None:
                 digest = _digest(raw)
-                encrypted = self._seal(raw, session.client_id, "analysis-response", *self._attempt_ids(row))
+                encrypted = self._seal(raw, case["client_id"], "analysis-response", *self._attempt_ids(row))
                 db.execute(
                     """UPDATE analysis_attempts SET response = ?, response_digest = ?
                        WHERE case_id = ? AND projection_version = ? AND attempt = ?""",
@@ -797,7 +895,7 @@ class Workflow:
 
     def recover_analysis(self, token, case_id, *, expected_version):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("analysis_sending",))
             row = self._attempt(db, self._privacy_draft(db, case_id))
             if time() <= row["deadline"]:
@@ -806,11 +904,11 @@ class Workflow:
 
     def prepare_workbook(self, token, case_id, *, expected_version):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("analysis_validated",))
             draft, records, expected, expected_findings = self._analysis_inputs(db, case)
             attempt = self._attempt(db, draft)
-            raw = self._open(attempt["response"], session.client_id, "analysis-response", *self._attempt_ids(attempt))
+            raw = self._open(attempt["response"], case["client_id"], "analysis-response", *self._attempt_ids(attempt))
             if _digest(raw) != attempt["response_digest"]:
                 raise Conflict("The validated analysis does not match its recorded digest")
             analysis = analysis_validation.validate_result(
@@ -834,7 +932,7 @@ class Workflow:
                     identities = {record.invoice.id: privacy.identity_fields(record.invoice) for record in records}
                 else:
                     mapped = privacy.decrypt_map(
-                        self.key, saved["body"], case_id=case_id, client_id=session.client_id, revision=screening_version,
+                        self.key, saved["body"], case_id=case_id, client_id=case["client_id"], revision=screening_version,
                     )
                     revisions = {record.invoice.id: record.invoice.revision for record in records}
                     identities = {record["value"]: record["fields"] for record in mapped.values()
@@ -852,7 +950,7 @@ class Workflow:
             reports.preview_workbook(body)
             digest = _digest(body)
             version = case["version"] + 1
-            encrypted = self._seal(body, session.client_id, case_id, "workbook", version)
+            encrypted = self._seal(body, case["client_id"], case_id, "workbook", version)
             db.execute(
                 """INSERT INTO workbooks(case_id, version, digest, body, analysis_digest, audit_cutoff)
                    VALUES (?, ?, ?, ?, ?, ?)""",
@@ -871,7 +969,7 @@ class Workflow:
 
     def workbook_preview(self, token, case_id):
         with self._transaction() as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, states=("report_review", "release_review", "released"))
             row, body = self._workbook(db, case)
             return {
@@ -882,7 +980,7 @@ class Workflow:
 
     def approve_workbook(self, token, case_id, *, expected_version, digest):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("report_review",))
             row, _ = self._workbook(db, case)
             if digest != row["digest"]:
@@ -895,7 +993,7 @@ class Workflow:
 
     def release_workbook(self, token, case_id, *, expected_version, digest):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("release_review",))
             row, _ = self._workbook(db, case)
             if not row["report_approved_by"] or digest != row["digest"]:
@@ -908,7 +1006,7 @@ class Workflow:
 
     def download_workbook(self, token, case_id):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("client", "reviewer"))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, states=("released",))
             row, body = self._workbook(db, case)
             if not row["released_by"]:
@@ -918,7 +1016,7 @@ class Workflow:
 
     def audit(self, token, case_id):
         with self._transaction() as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             self._case(db, session, case_id)
             return [dict(row) for row in db.execute(
                 "SELECT * FROM audit WHERE case_id = ? ORDER BY sequence", (case_id,),
@@ -926,7 +1024,7 @@ class Workflow:
 
     def audit_agent(self, token, case_id, *, run_id, tool, status, input_version):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("reviewer",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id)
             event = f"agent.{status}"
             subject = f"{run_id}/{input_version}/{tool}"
@@ -939,7 +1037,7 @@ class Workflow:
             raise ValueError("Lease duration must be between 1 and 300 seconds")
         claim = secrets.token_urlsafe(32)
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("worker",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("verified",))
             now = time()
             lease = db.execute("SELECT expires_at FROM leases WHERE case_id = ?", (case_id,)).fetchone()
@@ -954,7 +1052,7 @@ class Workflow:
 
     def release(self, token, case_id, claim):
         with self._transaction(write=True) as db:
-            session = self._session(db, token, ("worker",))
+            session = self._session(db, token)
             case = self._case(db, session, case_id)
             deleted = db.execute(
                 """DELETE FROM leases WHERE case_id = ? AND session_hash = ?

@@ -19,6 +19,10 @@ CASE_PERIOD = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 REQUIRED = (Direction.PURCHASE, Direction.SALE)
 
 
+def roles_for(intent):
+    return () if intent in ("invoice_review", "fraud_review") else REQUIRED
+
+
 class IntakeError(ValueError):
     """The operator can correct the supplied request or source document."""
 
@@ -62,17 +66,19 @@ def _currency(value):
     return value
 
 
-def _intent(request, period, roles, *, assessed=False):
+def _intent(request, period, roles, *, assessed=False, intent=None):
     if not CASE_PERIOD.fullmatch(period):
         raise IntakeError("Choose a period in YYYY-MM format")
     terms = set(re.findall(r"[^\W_]+", _text(request).casefold()))
     if not assessed and not terms.intersection({"invoice", "invoices", "facture", "factures", "فواتير", "فاتورة"}):
         raise IntakeError("The request must concern invoice analysis")
     present = set(roles)
-    return IntentPlan(
-        str(uuid4()), "invoice_analysis", REQUIRED, tuple(role for role in REQUIRED if role not in present),
-        ("accounting_review", "excel_workbook"),
+    required = roles_for(intent)
+    outputs = {"invoice_review": ("verified_invoices",), "fraud_review": ("reviewed_findings",)}.get(
+        intent, ("accounting_review", "excel_workbook"),
     )
+    return IntentPlan(str(uuid4()), intent or "invoice_analysis", required,
+                      tuple(role for role in required if role not in present), outputs)
 
 
 class _Fields:
@@ -178,10 +184,10 @@ def ingest_json(data, *, case_id, client_id, document_id, expected_role=None):
         raise IntakeError("Check the invoice direction or date") from error
 
 
-def plan_intake(request, period, invoices, *, client_id, case_id, assessed=False):
+def plan_intake(request, period, invoices, *, client_id, case_id, assessed=False, intent=None):
     roles = []
     for invoice in invoices:
         if (invoice.client_id, invoice.case_id) != (client_id, case_id):
             raise IntakeError("Invoice belongs to another case")
         roles.append(invoice.direction)
-    return _intent(request, period, roles, assessed=assessed)
+    return _intent(request, period, roles, assessed=assessed, intent=intent)

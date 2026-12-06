@@ -10,5 +10,5 @@ for language in eng fra ara; do
     { echo "Missing Tesseract data for $language." >&2; exit 1; }
 done
 check_model
-curl --noproxy '*' --silent --fail --max-time 5 http://127.0.0.1:8765/health
+curl --noproxy '*' --silent --fail --max-time 5 http://127.0.0.1:8765/health/readiness
 printf '\n'

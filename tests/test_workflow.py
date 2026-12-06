@@ -50,15 +50,14 @@ class WorkflowTests(unittest.TestCase):
         self.path = Path(directory.name) / "demo.db"
         self.key = b"t" * 32
         self.workflow = Workflow(self.path, self.key)
-        self.client = self.workflow.provision(client_id="demo", actor="customer", role="client")
-        self.reviewer = self.workflow.provision(client_id="demo", actor="accountant", role="reviewer")
-        self.worker = self.workflow.provision(client_id="demo", actor="agent", role="worker")
-        self.other = self.workflow.provision(client_id="other", actor="other", role="reviewer")
-        self.case = self.workflow.create_case(self.client, request="Review demo invoices", period="2026-12")
+        self.reviewer = self.workflow.provision(workspace="demo", actor="accountant")
+        self.other = self.workflow.provision(workspace="other", actor="other")
+        self.company = self.workflow.create_company(self.reviewer, "Workflow test company")
+        self.case = self.workflow.create_case(self.reviewer, company_id=self.company, request="Review demo invoices", period="2026-12")
 
     def attach(self):
-        purchase = self.workflow.upload_json(self.client, self.case, expected_version=1, body=PURCHASE, role="purchase")
-        sale = self.workflow.upload_json(self.client, self.case, expected_version=2, body=SALE, role="sale")
+        purchase = self.workflow.upload_json(self.reviewer, self.case, expected_version=1, body=PURCHASE, role="purchase")
+        sale = self.workflow.upload_json(self.reviewer, self.case, expected_version=2, body=SALE, role="sale")
         return purchase, sale
 
     def approve(self, invoice_id):
@@ -71,7 +70,7 @@ class WorkflowTests(unittest.TestCase):
     def test_restart_scope_encryption_and_approval_invalidation(self):
         purchase, sale = self.attach()
         with self.assertRaises(AccessDenied):
-            self.workflow.inspect_invoice(self.client, self.case, purchase)
+            self.workflow.inspect_invoice(self.other, self.case, purchase)
         with self.assertRaises(AccessDenied):
             self.workflow.snapshot(self.other, self.case)
         self.assertEqual(self.workflow.list_cases(self.other), [])
@@ -100,27 +99,27 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(events[-1]["event"], "case.verified")
         self.assertNotIn("FIX-DEMO-01", str(events))
         database = self.path.read_bytes()
-        for secret in (b"DEMO-FISCAL-PURCHASE", b"FIX-DEMO-01", self.client.encode()):
+        for secret in (b"DEMO-FISCAL-PURCHASE", b"FIX-DEMO-01", self.reviewer.encode()):
             self.assertNotIn(secret, database)
 
     def test_concurrency_and_audit_failure_roll_back(self):
         with self.assertRaises(Conflict):
-            self.workflow.upload_json(self.client, self.case, expected_version=None, body=PURCHASE, role="purchase")
+            self.workflow.upload_json(self.reviewer, self.case, expected_version=None, body=PURCHASE, role="purchase")
         with patch.object(self.workflow, "_audit", side_effect=sqlite3.OperationalError):
             with self.assertRaises(sqlite3.OperationalError):
-                self.workflow.upload_json(self.client, self.case, expected_version=1, body=PURCHASE, role="purchase")
-        self.assertEqual(self.workflow.snapshot(self.client, self.case)["version"], 1)
+                self.workflow.upload_json(self.reviewer, self.case, expected_version=1, body=PURCHASE, role="purchase")
+        self.assertEqual(self.workflow.snapshot(self.reviewer, self.case)["version"], 1)
 
         def attempt():
             try:
-                return self.workflow.upload_json(self.client, self.case, expected_version=1, body=PURCHASE, role="purchase")
+                return self.workflow.upload_json(self.reviewer, self.case, expected_version=1, body=PURCHASE, role="purchase")
             except Conflict:
                 return None
 
         with ThreadPoolExecutor(max_workers=2) as workers:
             results = list(workers.map(lambda _: attempt(), range(2)))
         self.assertEqual(sum(result is not None for result in results), 1)
-        self.assertEqual(self.workflow.snapshot(self.client, self.case)["missing_roles"], ("sale",))
+        self.assertEqual(self.workflow.snapshot(self.reviewer, self.case)["missing_roles"], ("sale",))
 
     def test_worker_claim_is_exclusive_expires_and_is_revoked_by_edits(self):
         purchase, sale = self.attach()
@@ -128,19 +127,19 @@ class WorkflowTests(unittest.TestCase):
         reviewed_version = self.approve(sale)
         version = self.workflow.complete_verification(self.reviewer, self.case, expected_version=reviewed_version)
         with patch("app.workflow.time", return_value=100):
-            first = self.workflow.claim(self.worker, self.case, expected_version=version, ttl=5)
+            first = self.workflow.claim(self.reviewer, self.case, expected_version=version, ttl=5)
             with self.assertRaises(Conflict):
-                self.workflow.claim(self.worker, self.case, expected_version=version)
+                self.workflow.claim(self.reviewer, self.case, expected_version=version)
         with patch("app.workflow.time", return_value=106):
-            renewed = self.workflow.claim(self.worker, self.case, expected_version=version)
+            renewed = self.workflow.claim(self.reviewer, self.case, expected_version=version)
             with self.assertRaises(Conflict):
-                self.workflow.release(self.worker, self.case, first)
+                self.workflow.release(self.reviewer, self.case, first)
             self.workflow.correct_invoice(
                 self.reviewer, self.case, purchase, expected_version=version,
                 revision=1, field="/reference", value="UPDATED", reason="Reopened",
             )
             with self.assertRaises(Conflict):
-                self.workflow.release(self.worker, self.case, renewed)
+                self.workflow.release(self.reviewer, self.case, renewed)
 
     def test_browser_api_upload_and_reviewer_route(self):
         app = make_app(self.workflow)
@@ -158,16 +157,16 @@ class WorkflowTests(unittest.TestCase):
 
         status, page = request("GET", "/")
         self.assertEqual(status, "200 OK")
-        self.assertIn(b"Invoice review", page)
+        self.assertIn("Vérification documentaire".encode(), page)
         case_url = f"/api/cases/{self.case}"
         self.assertEqual(request("GET", case_url)[0], "403 Forbidden")
         status, payload = request(
-            "POST", case_url + "/documents", self.client, PURCHASE,
-            HTTP_X_CASE_VERSION="1", HTTP_X_DOCUMENT_ROLE="purchase",
+            "POST", case_url + "/documents", self.reviewer, PURCHASE,
+            HTTP_X_CASE_VERSION="1", HTTP_X_DOCUMENT_ROLE="purchase", HTTP_X_AGENT_ROUTING="0",
         )
         self.assertEqual(status, "200 OK")
         path = case_url + "/invoices/" + json.loads(payload)["id"]
-        self.assertEqual(request("GET", path, self.client)[0], "403 Forbidden")
+        self.assertEqual(request("GET", path, self.other)[0], "403 Forbidden")
         status, payload = request("GET", path, self.reviewer)
         self.assertEqual(status, "200 OK")
         self.assertEqual(json.loads(payload)["invoice"]["declared"]["gross"], "119.000")
@@ -175,9 +174,9 @@ class WorkflowTests(unittest.TestCase):
     def test_fraud_disposition_is_persisted_and_excluded_from_privacy_amounts(self):
         bad_sale = json.loads(SALE)
         bad_sale["totals"]["gross"] = "120.000"
-        purchase = self.workflow.upload_json(self.client, self.case, expected_version=1, body=PURCHASE, role="purchase")
+        purchase = self.workflow.upload_json(self.reviewer, self.case, expected_version=1, body=PURCHASE, role="purchase")
         sale = self.workflow.upload_json(
-            self.client, self.case, expected_version=2, body=json.dumps(bad_sale).encode(), role="sale",
+            self.reviewer, self.case, expected_version=2, body=json.dumps(bad_sale).encode(), role="sale",
         )
         self.approve(purchase)
         reviewed = self.approve(sale)
@@ -265,14 +264,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(workbook["sheets"]), 7)
         self.assertIn("=2+2", str(workbook["sheets"]))
         with self.assertRaises(Conflict):
-            self.workflow.download_workbook(self.client, self.case)
+            self.workflow.download_workbook(self.reviewer, self.case)
         with self.assertRaises(Conflict):
             self.workflow.approve_workbook(self.reviewer, self.case, expected_version=version, digest="different")
         version = self.workflow.approve_workbook(self.reviewer, self.case, expected_version=version, digest=workbook["digest"])
         self.workflow.release_workbook(self.reviewer, self.case, expected_version=version, digest=workbook["digest"])
         with self.assertRaises(AccessDenied):
             self.workflow.download_workbook(self.other, self.case)
-        self.assertEqual(sha256(self.workflow.download_workbook(self.client, self.case)).hexdigest(), workbook["digest"])
+        self.assertEqual(sha256(self.workflow.download_workbook(self.reviewer, self.case)).hexdigest(), workbook["digest"])
 
     def test_restoration_is_individually_authorized_and_local(self):
         version = self.privacy_approved()
@@ -287,7 +286,7 @@ class WorkflowTests(unittest.TestCase):
             )
         with self.assertRaises(AccessDenied):
             self.workflow.approve_analysis(
-                self.client, self.case, expected_version=version, digest=preview["digest"],
+                self.other, self.case, expected_version=version, digest=preview["digest"],
                 restore_fields=["supplier_name"],
             )
         version = self.workflow.approve_analysis(
@@ -326,7 +325,7 @@ class WorkflowTests(unittest.TestCase):
             body = db.execute("SELECT body FROM workbooks WHERE case_id = ?", (self.case,)).fetchone()["body"]
             db.execute("UPDATE workbooks SET body = ? WHERE case_id = ?", (body[:-1] + bytes([body[-1] ^ 1]), self.case))
         with self.assertRaises(InvalidTag):
-            self.workflow.download_workbook(self.client, self.case)
+            self.workflow.download_workbook(self.reviewer, self.case)
 
     def test_dispatch_recovers_after_interruption_without_resending(self):
         version = self.privacy_approved()
@@ -370,9 +369,9 @@ class WorkflowTests(unittest.TestCase):
         data["lines"][0]["description"] = instruction
         invoice_ids = (
             self.workflow.upload_json(
-                self.client, self.case, expected_version=1, body=json.dumps(data).encode(), role="purchase",
+                self.reviewer, self.case, expected_version=1, body=json.dumps(data).encode(), role="purchase",
             ),
-            self.workflow.upload_json(self.client, self.case, expected_version=2, body=SALE, role="sale"),
+            self.workflow.upload_json(self.reviewer, self.case, expected_version=2, body=SALE, role="sale"),
         )
         for invoice_id in invoice_ids:
             version = self.approve(invoice_id)
@@ -387,13 +386,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn(instruction, body)
         self.assertNotIn("SYNTHETIC_DOCUMENT_INSTRUCTION", body)
 
-    def test_screening_loads_verified_history_from_the_same_client(self):
+    def test_screening_loads_history_exclusively_from_the_same_company(self):
         purchase, sale = self.attach()
         self.approve(purchase)
         version = self.approve(sale)
         self.workflow.complete_verification(self.reviewer, self.case, expected_version=version)
         history_case = self.case
-        self.case = self.workflow.create_case(self.client, request="Review later invoices", period="2026-12")
+        self.case = self.workflow.create_case(self.reviewer, company_id=self.company, request="Review later invoices", period="2026-12")
         purchase, sale = self.attach()
         self.approve(purchase)
         version = self.approve(sale)
@@ -403,3 +402,58 @@ class WorkflowTests(unittest.TestCase):
         historical_ids = {item["id"] for item in self.workflow.snapshot(self.reviewer, history_case)["invoices"]}
         duplicates = [item for item in report["findings"] if item["rule"] == "duplicate"]
         self.assertEqual({item["invoices"][1][0] for item in duplicates}, historical_ids)
+
+        another = self.workflow.create_company(self.reviewer, "Isolated synthetic company")
+        self.case = self.workflow.create_case(
+            self.reviewer, company_id=another, request="Review separate company invoices", period="2026-12",
+        )
+        purchase, sale = self.attach()
+        self.approve(purchase)
+        version = self.approve(sale)
+        version = self.workflow.complete_verification(self.reviewer, self.case, expected_version=version)
+        self.workflow.screen_fraud(self.reviewer, self.case, expected_version=version)
+        self.assertFalse(any(finding["rule"] == "duplicate" for finding in
+                             self.workflow.fraud_report(self.reviewer, self.case)["findings"]))
+
+    def test_each_restoration_option_and_the_combination(self):
+        fields = {
+            "reference": "DEMO-SALE-001",
+            "supplier_name": "Synthetic Paper Supplier",
+            "customer_name": "Synthetic Stationery Customer",
+            "supplier_fiscal_ids": "DEMO-FISCAL-PURCHASE",
+            "customer_fiscal_ids": "DEMO-FISCAL-SALE-CUSTOMER",
+        }
+        sale = json.loads(SALE)
+        sale["customer"]["fiscal_id"] = fields["customer_fiscal_ids"]
+        for selection in ((), *((field,) for field in fields), tuple(fields)):
+            with self.subTest(selection=selection):
+                company = self.workflow.create_company(self.reviewer, "Restoration scenario")
+                self.case = self.workflow.create_case(
+                    self.reviewer, company_id=company, request="Review demo invoices", period="2026-12",
+                )
+                purchase = self.workflow.upload_json(self.reviewer, self.case, expected_version=1, body=PURCHASE, role="purchase")
+                invoice = self.workflow.upload_json(self.reviewer, self.case, expected_version=2,
+                                                    body=json.dumps(sale).encode(), role="sale")
+                self.approve(purchase)
+                version = self.approve(invoice)
+                version = self.workflow.complete_verification(self.reviewer, self.case, expected_version=version)
+                version = self.workflow.screen_fraud(self.reviewer, self.case, expected_version=version)
+                version = self.workflow.complete_fraud_review(self.reviewer, self.case, expected_version=version)
+                version = self.workflow.prepare_privacy(self.reviewer, self.case, expected_version=version)
+                digest = self.workflow.privacy_preview(self.reviewer, self.case)["digest"]
+                version = self.workflow.approve_privacy(self.reviewer, self.case, expected_version=version, digest=digest)
+                version = self.workflow.prepare_analysis(self.reviewer, self.case, expected_version=version, mode="local")
+                preview = self.workflow.analysis_preview(self.reviewer, self.case)
+                for value in fields.values():
+                    self.assertNotIn(value, preview["body"])
+                version = self.workflow.approve_analysis(
+                    self.reviewer, self.case, expected_version=version, digest=preview["digest"], restore_fields=list(selection),
+                )
+                with patch("app.model_dispatch.send", return_value=oracle_reply(preview["body"])):
+                    self.assertEqual(self.workflow.run_analysis(self.reviewer, self.case, expected_version=version),
+                                     "analysis_validated")
+                version = self.workflow.snapshot(self.reviewer, self.case)["version"]
+                self.workflow.prepare_workbook(self.reviewer, self.case, expected_version=version)
+                result = str(self.workflow.workbook_preview(self.reviewer, self.case)["sheets"])
+                for field, value in fields.items():
+                    self.assertEqual(value in result, field in selection, field)

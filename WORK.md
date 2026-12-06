@@ -21,9 +21,9 @@ The shared contracts and TND accounting oracle are implemented in [PR #17](https
 | #3–#5 | Scoped sessions, restart persistence, encrypted sources, stale revisions, audit rollback, write races, and lease expiry passed automated checks. The workspace supports case intake, same-case uploads, original source comparison, and exact revision approval. |
 | #6–#7 | Persisted fraud dispositions control posting. The workflow encrypts the token map and scans the exact minimized request after exclusions. Tests verify excluded amounts stay out of the projection and stale approvals fail. |
 | #8–#9 | Provider requests and replies persist with digests. Tests verify reservation before transport, timeout recovery without automatic resending, a single fresh approval for retry, and independent validation against the accounting contract. |
-| #10 | The seven-sheet workbook passed release tests for reference restoration consent, spreadsheet formula safety, cross-client access denial, stale digests, and exact byte download. |
+| #10 | The seven-sheet workbook passed release tests for reference restoration consent, spreadsheet formula safety, cross-expert access denial, stale digests, and exact byte download. |
 | #11, #15, #16 | JSON, both XML fixtures, a native PDF, a scanned PDF, a PNG and a second-layout French JPEG reached review. The French OCR correction preserved its original page and bounding box. |
-| #12 | The same-client workflow loaded verified history from an earlier case. The history rule unit tests cover insufficient history and evidence. |
+| #12 | The company-scoped workflow loaded verified history from an earlier case. The history rule unit tests cover insufficient history and evidence. |
 
 The architecture acceptance branch adds an encrypted, resumable LangGraph
 coordinator. The live browser rehearsal selected scanned-PDF and JSON extraction
@@ -33,10 +33,16 @@ bytes. Chromium verified a source-linked candidate from a low-confidence OCR
 field without changing the invoice. See [the architecture compliance report](ARCHITECTURE_COMPLIANCE.md) for
 traceability, test evidence and outstanding checks.
 
-The demo workspace runs with `python -m app.web serve` after provisioning a
-client and an accountant session; see the README for the key setup. The
+The demo workspace runs with an expert session. Schema v3 separates expert workspaces, managed companies and dossiers and requires explicit assignment of legacy dossiers. The
 `app.workflow` demo engine and the `app.workflow_store` scoped storage layer
 are both retained.
+
+## Expert-only acceptance on PR #29
+
+- Expert sessions and company authorization protect each dossier and its signed-off workbook. Migration tests cover retired client, reviewer and worker credentials, explicit assignment, and unchanged authenticated ciphertext.
+- The existing LangGraph graph now runs three distinct missions. Browser acceptance exercises the report, invoice-only and fraud-only paths with synthetic data. Node and Chromium belong to the acceptance tooling.
+- Windows PowerShell setup, startup, readiness, shutdown and restart complement the Linux scripts. Readiness reports database, OCR, model digest, agent and optional cloud configuration separately.
+- See the architecture matrix for scenario-level evidence and open checks.
 
 ## T11 adapter verification
 
