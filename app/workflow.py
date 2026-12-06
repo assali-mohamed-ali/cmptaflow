@@ -319,9 +319,9 @@ class Workflow:
         if expected_version is not _UNSET and (
             type(expected_version) is not int or row["version"] != expected_version
         ):
-            raise Conflict("The case changed. Reload before retrying.")
+            raise Conflict("Le dossier a changé. Rechargez avant de réessayer.")
         if states is not None and row["state"] not in states:
-            raise Conflict("The case is not in the required state")
+            raise Conflict("Le dossier n'est pas dans l'état requis.")
         return row
 
     def _seal(self, data, *scope):

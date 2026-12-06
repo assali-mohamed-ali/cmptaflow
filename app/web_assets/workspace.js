@@ -308,6 +308,14 @@ async function api(path, method = "GET", payload, headers = {}, signal) {
       ? "Le serveur local est momentanément indisponible. Réessayez dans un instant."
       : "La demande a échoué."));
     error.status = result.status;
+    if (result.status === 409 && selectedCase && path.startsWith("/api/cases/" + selectedCase.id)
+        && !/\/invoices\/[^/]+\/approve$/.test(path)) {
+      const staleVersion = selectedCase.version;
+      try { await refreshCases(selectedCase.id); } catch { /* keep the original error below */ }
+      if (selectedCase && selectedCase.version !== staleVersion) {
+        error.message = "Le dossier a été mis à jour. Vérifiez les données affichées puis réessayez votre action.";
+      }
+    }
     throw error;
   }
   return body;

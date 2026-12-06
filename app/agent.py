@@ -231,7 +231,7 @@ class Agent:
         with self._lock_after_authorization(token, case_id), self._graph(token, case_id) as (graph, config):
             case = self._snapshot(token, case_id)
             if type(expected_version) is not int or case["version"] != expected_version:
-                raise Conflict("Refresh the case before resuming the agent")
+                raise Conflict("Actualisez le dossier avant de relancer l'assistant.")
             saved = graph.get_state(config)
             old = saved.values
             if saved.interrupts:

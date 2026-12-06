@@ -216,7 +216,7 @@ def _api(workflow, environ, method, path):
         body = _body(environ, MAX_DOCUMENT_BYTES)
         current = workflow.snapshot(token, case_id)
         if current["version"] != version or current["state"] not in ("intake", "review"):
-            raise Conflict("Refresh the case before assigning an extraction tool")
+            raise Conflict("Actualisez le dossier avant d'assigner un outil d'extraction.")
         detected = _format(body)
         kind = "image" if detected in ("png", "jpeg") else detected
         selected = None
