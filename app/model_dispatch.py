@@ -85,7 +85,7 @@ def expected_invoices(projection, identity_map, records):
     for index, item in enumerate(projection["invoices"], 1):
         invoice = sources[identity_map[item["token"]]["value"]]
         excluded = item["category_code"] == "excluded"
-        totals = invoice.declared if excluded else accounting.compute_totals(invoice.lines)
+        totals = invoice.declared if excluded else accounting.invoice_totals(invoice)
         expected.append(analysis_validation.ExpectedInvoice(
             f"i{index}-{case_tag}", invoice.direction, item["category_code"], totals,
             (f"e{index}-{case_tag}",), "excluded" if excluded else None, source_id=invoice.id,

@@ -103,3 +103,19 @@ class FraudTests(unittest.TestCase):
         item = replace(item, invoice=replace(item.invoice, lines=lines, declared=compute_totals(lines)))
         copy = replace(item, invoice=replace(item.invoice, id="copy"), document_digest="copy-hash")
         self.assertEqual(len(screen((item,copy),client_id="client",case_id="case")),1)
+
+    def test_credit_note_uses_signed_totals_and_reverse_entries(self):
+        from app.accounting import invoice_totals
+        item = record("avoir")
+        positive = item.invoice.declared
+        declared = replace(positive, net=-positive.net, vat=-positive.vat, gross=-positive.gross,
+                           vat_by_rate=tuple(replace(rate,value=-rate.value) for rate in positive.vat_by_rate))
+        credit = replace(item, invoice=replace(item.invoice, document_type="credit_note", declared=declared))
+        findings = screen((credit,),client_id="client",case_id="case")
+        self.assertEqual([f.rule for f in findings],[Rule.CREDIT_WITHOUT_ORIGIN])
+        entries = post_invoice("credit", Direction.PURCHASE, invoice_totals(credit.invoice), ())
+        self.assertEqual(sum(Decimal(e.debit) for e in entries), Decimal("119.000"))
+        self.assertEqual(next(e for e in entries if e.account_code=="401").debit, "119.000")
+        origin = replace(item,invoice=replace(item.invoice, reference="ORIGINAL"))
+        linked = replace(credit,invoice=replace(credit.invoice,id="credit",reference="AV-1",origin_reference="ORIGINAL"),document_digest="credit-hash")
+        self.assertEqual(screen((origin,linked),client_id="client",case_id="case"),())

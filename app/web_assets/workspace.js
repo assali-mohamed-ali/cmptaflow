@@ -1565,7 +1565,7 @@ byId("fraudStatus").addEventListener("change", renderFraud);
 function explainFinding(finding) {
   const {rule, observed, expected} = finding;
   if (rule === "outside_period") return "Date de la pièce : " + observed + " · période demandée : " + expected;
-  if (rule === "incomplete_data") return observed + " · " + expected;
+  if (rule === "incomplete_data" || rule === "credit_without_origin") return observed + " · " + expected;
   if (rule === "duplicate" && observed === "duplicate sales reference") return "Ce numéro de vente est déjà utilisé.";
   if (rule === "duplicate") return observed === "document digest"
     ? "Les deux fichiers ont la même empreinte numérique."

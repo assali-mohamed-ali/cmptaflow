@@ -5,7 +5,7 @@ from decimal import Decimal
 from enum import StrEnum
 import unicodedata
 
-from app.accounting import MINOR_UNIT, compute_totals
+from app.accounting import MINOR_UNIT, compute_totals, invoice_totals
 from app.contracts import Invoice
 
 
@@ -96,7 +96,11 @@ def _amount_findings(invoice):
     if not invoice.lines or any(line.quantity is None or line.unit_price is None or line.vat_rate is None for line in invoice.lines):
         yield _finding(Rule.INCOMPLETE_DATA, (invoice,), "inputs", "Données des lignes ou taux manquants", "Contrôle non réalisable", blocks=False, risk="medium")
         return
-    totals = compute_totals(invoice.lines)
+    try:
+        totals = invoice_totals(invoice)
+    except ValueError:
+        yield _finding(Rule.ARITHMETIC, (invoice,), "sign", "Signes incohérents", "Avoir ou facture cohérents")
+        return
     comparisons = [(Rule.ARITHMETIC, "net", declared.net, totals.net),
                    (Rule.ARITHMETIC, "gross", declared.gross, totals.gross),
                    (Rule.VAT, "vat", declared.vat, totals.vat)]
@@ -144,6 +148,9 @@ def screen(records, *, client_id, case_id, history=(), period=None):
     if len({key for key, _ in revisions}) != len(revisions):
         raise ValueError("Expected one current revision for each invoice")
 
+    origin_keys = {(item.supplier_key, item.invoice.direction, _reference(item.invoice.reference or ""))
+                   for item in (*current, *tuple(history)) if item.invoice.client_id == client_id
+                   and item.invoice.document_type == "invoice" and item.invoice.reference}
     seen_digests = {}
     seen_keys = {}
     seen_sale_refs = {}
@@ -182,6 +189,12 @@ def screen(records, *, client_id, case_id, history=(), period=None):
             seen_sale_refs.setdefault(_reference(invoice.reference), invoice)
         if period and invoice.issued_on and invoice.issued_on.strftime("%Y-%m") != period:
             findings.append(_finding(Rule.OUTSIDE_PERIOD, (invoice,), "date", invoice.issued_on.isoformat(), period, blocks=False, risk="medium"))
+        if invoice.document_type == "credit_note" and (not invoice.origin_reference or
+                (item.supplier_key, invoice.direction, _reference(invoice.origin_reference)) not in origin_keys):
+            findings.append(_finding(Rule.CREDIT_WITHOUT_ORIGIN, (invoice,), "origin",
+                "Aucune facture d’origine rapprochée", "Référence d’origine confirmée", blocks=False, risk="medium"))
+        if invoice.document_type == "invoice" and invoice.declared.gross is not None and invoice.declared.gross < 0:
+            findings.append(_finding(Rule.ARITHMETIC, (invoice,), "sign", "Facture négative", "Type avoir explicite ou correction"))
         findings.extend(_amount_findings(invoice))
     return tuple(findings)
 

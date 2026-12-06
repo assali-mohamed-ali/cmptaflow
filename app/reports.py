@@ -93,10 +93,10 @@ def build_workbook(*, period, analysis, expected, references, findings, decision
     _append(statements, ("Compte de résultat", "Produits facturés TND", sales))
     _append(statements, ("Compte de résultat", "Achats facturés TND", purchases))
     _append(statements, ("Compte de résultat", "Résultat sur factures TND", sales - purchases))
-    _append(statements, ("TVA", "TVA déductible TND", account_totals["4456"][0]))
-    _append(statements, ("TVA", "TVA collectée TND", account_totals["4457"][1]))
+    _append(statements, ("TVA", "TVA déductible TND", (account_totals["4456"][0] - account_totals["4456"][1])))
+    _append(statements, ("TVA", "TVA collectée TND", (account_totals["4457"][1] - account_totals["4457"][0])))
 
-    _append(statements, ("TVA", "TVA nette TND", account_totals["4457"][1] - account_totals["4456"][0]))
+    _append(statements, ("TVA", "TVA nette TND", (account_totals["4457"][1] - account_totals["4457"][0]) - (account_totals["4456"][0] - account_totals["4456"][1])))
 
     _headings(history, ("Type", "Événement ou règle", "Statut", "Référence ou empreinte", "Date et heure", "Preuves"))
     resolved = {value.finding_id: value for value in decisions}

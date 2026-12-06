@@ -7,7 +7,7 @@ two XML dialects. These adapters normalise those layouts into the same invoice
 payload the workspace already reviews and verifies.
 """
 
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 import json
@@ -241,11 +241,6 @@ def _issued_on(texts):
             match = ISO_DATE.search(text)
             if match:
                 return match[1]
-    for text in texts:
-        if "echeance" in normalize(text):
-            match = ISO_DATE.search(text)
-            if match:
-                return (date.fromisoformat(match[1]) - timedelta(days=30)).isoformat()
     return None
 
 
@@ -640,7 +635,7 @@ def from_rows(rows, *, expected_role, method="document", kind=None):
         lines, anchors, stop = _parse_lines(cells, _first_line_start(cells))
         if not lines:
             raise IntakeError("Le tableau des lignes (Désignation, Qté, PU HT, TVA) est introuvable")
-    totals = _totals(cells, 0)
+    totals = _totals(cells, stop)
     if not lines:
         raise IntakeError("Le tableau des lignes (Désignation, Qté, PU HT, TVA) est introuvable")
     reference = _reference(texts)
@@ -685,6 +680,14 @@ def from_rows(rows, *, expected_role, method="document", kind=None):
         items.pop("supplier")
     if items["customer"] is None:
         items.pop("customer")
+    if any(re.match(r"^(?:facture d avoir|avoir|note de credit|credit note)\b", normalize(text)) for text in texts[:12]):
+        items["type"] = "credit_note"
+        for text in texts:
+            if re.search(r"facture (?:d origine|initiale)|reference origine|original invoice", normalize(text)):
+                match = re.search(r"\b[A-Z]{1,8}-\d{2,4}-[A-Z0-9-]+\b", text)
+                if match and match[0] != reference:
+                    items["origin_reference"] = match[0]
+                    break
     anchor_meta = {
         "page": rows[0].get("page") if rows else 1,
         "box": (0, 0, 1, 1),
@@ -782,6 +785,12 @@ def from_json(body, *, expected_role=None, **scope):
         "issued_on": str(issued),
         "currency": TND,
     }
+    doc_type = normalize(raw.get("type_document") or raw.get("type") or "")
+    if doc_type in ("avoir", "credit note", "creditnote", "note de credit"):
+        items["type"] = "credit_note"
+        origin = raw.get("facture_origine") or raw.get("origin_reference")
+        if isinstance(origin, str) and origin.strip():
+            items["origin_reference"] = origin
     supplier_party = _party(supplier, fiscal, address, bank)
     customer_party = _party(customer)
     if supplier_party is not None:

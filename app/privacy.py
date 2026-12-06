@@ -27,7 +27,7 @@ def _normalize(value):
 
 
 def _amount(value):
-    if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value <= Decimal("999999999.999"):
+    if not isinstance(value, Decimal) or not value.is_finite() or not -Decimal("999999999.999") <= value <= Decimal("999999999.999"):
         raise ValueError("A verified amount is missing or outside the supported range")
     if value.as_tuple().exponent < -6:
         raise ValueError("Amount precision exceeds the protected schema")
@@ -154,10 +154,15 @@ def build_draft(
         if (invoice.id, invoice.revision) in exclusions:
             projected.append(ProtectedInvoice(token, invoice.direction, "excluded", None, ()))
             continue
-        lines = tuple(
-            ProtectedLine(_amount(line.net), _amount(line.vat_rate), _amount(line.vat), _amount(line.gross), evidence_ids)
-            for line in invoice.lines
-        )
+        from app.accounting import invoice_totals
+        protected_lines = []
+        for line in invoice.lines:
+            if line.vat_rate is None or not Decimal(0) <= line.vat_rate <= Decimal(100):
+                raise ValueError("A valid VAT rate is required for accounting")
+            totals = invoice_totals(invoice, (line,))
+            protected_lines.append(ProtectedLine(_amount(totals.net), _amount(line.vat_rate),
+                                                  _amount(totals.vat), _amount(totals.gross), evidence_ids))
+        lines = tuple(protected_lines)
         # This task needs invoice amounts and roles. Party identities stay local.
         projected.append(ProtectedInvoice(token, invoice.direction, invoice.direction.value, None, lines))
 
