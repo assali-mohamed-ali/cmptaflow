@@ -437,7 +437,7 @@ function updateMissionPresentation() {
   const continuing = canContinueVerification(selectedCase);
   const busy = verificationHandoff === selectedCase?.id || Boolean(coordinatorRun);
   const done = state === "verified" && intent === "invoice_review";
-  const error = handoffError?.id === selectedCase?.id ? handoffError.message : null;
+  const error = handoffError && selectedCase && handoffError.id === selectedCase.id ? handoffError.message : null;
   processing.hidden = state !== "verified" && !continuing;
   byId("processingTitle").textContent = done ? "Vérification terminée" : "Toutes les factures sont vérifiées";
   byId("processingDetail").textContent = done
