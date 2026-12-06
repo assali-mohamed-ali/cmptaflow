@@ -714,3 +714,16 @@ body.simple-mode #resumeFromDocuments {border:0;background:transparent;color:#19
 #verificationHint{margin:12px 0 8px;}
 #startVerification{min-height:42px;}
 @media(max-width:560px){#startVerification{width:100%;}.extraction-issue{padding:10px;}.extraction-actions{gap:6px;}}
+
+/* A single decision per flagged invoice; no free-text justification field. */
+.flagged-invoice{border:1px solid #dce5db;border-radius:10px;padding:16px;min-width:0;overflow-wrap:anywhere;}
+.flagged-invoice>h3{font-size:1rem;margin:0 0 5px;}
+.flagged-invoice>.finding-context{margin:0 0 8px;}
+.flagged-invoice>.quiet{font-size:.8rem;min-height:30px;padding:4px 0;background:transparent;border:0;text-decoration:underline;}
+body.simple-mode #fraudPanel .flagged-invoice .finding{border:0;border-top:1px solid #e2e9e0;border-radius:0;padding:12px 0;margin:8px 0 0;}
+.flagged-invoice .finding h3{font-size:.9rem;}
+.fraud-decision-actions{display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #e2e9e0;padding-top:12px;margin-top:8px;}
+.fraud-decision-actions button{min-height:40px;font-size:.85rem;flex:1;}
+.reject-fraud{color:#9b352e;border-color:#d6a39e;}
+.invoice-decision-status{font-weight:600;color:#405c4e;font-size:.85rem;margin:8px 0 0;}
+@media(max-width:560px){.flagged-invoice{padding:12px;}.fraud-decision-actions button{flex:1 1 100%;}}

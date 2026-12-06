@@ -1015,6 +1015,36 @@ class Workflow:
             db.execute("INSERT INTO dispositions VALUES (?, ?, ?, ?)", (case_id, screening_version, finding_id, encrypted))
             return self._change(db, case, session, "fraud_review", "fraud.disposition", finding_id, _digest(body))
 
+    def decide_flagged_invoice(self, token, case_id, *, expected_version, invoice_id, decision):
+        """Record an explicit invoice decision for all its outstanding findings atomically."""
+        if decision not in ("approve", "reject"):
+            raise ValueError("Choose approve or reject")
+        with self._transaction(write=True) as db:
+            session = self._session(db, token)
+            case = self._case(db, session, case_id, expected_version, states=("fraud_review",))
+            findings, dispositions, _, screening_version = self._screening(db, case)
+            group = [finding for finding in findings if finding.invoices[0][0] == invoice_id]
+            if not group:
+                raise AccessDenied("Flagged invoice is unavailable")
+            recorded = {item.finding_id: item.decision for item in dispositions}
+            remaining = [finding for finding in group if finding.id not in recorded]
+            if not remaining:
+                raise Conflict("This invoice decision is already recorded")
+            if decision == "approve" and (
+                any(finding.blocks_posting for finding in group)
+                or any(recorded.get(finding.id) is fraud.Decision.EXCLUDE for finding in group)
+            ):
+                raise Conflict("An inconsistent or excluded invoice cannot be approved")
+            disposition = fraud.Decision.DISMISS if decision == "approve" else fraud.Decision.EXCLUDE
+            # This is a machine-generated action label, not a fabricated expert justification.
+            reason = "Décision explicite : facture approuvée" if decision == "approve" else "Décision explicite : facture rejetée"
+            for finding in remaining:
+                body = json.dumps(asdict(fraud.Disposition(finding.id, disposition, session.actor, reason))).encode()
+                encrypted = self._seal(body, case["client_id"], case_id, "screening", screening_version, finding.id)
+                db.execute("INSERT INTO dispositions VALUES (?, ?, ?, ?)", (case_id, screening_version, finding.id, encrypted))
+                self._audit(db, case_id, session, case["version"] + 1, "fraud.disposition", finding.id, _digest(body))
+            return self._change(db, case, session, "fraud_review", "fraud.invoice_decided", invoice_id)
+
     def complete_fraud_review(self, token, case_id, *, expected_version):
         with self._transaction(write=True) as db:
             session = self._session(db, token)

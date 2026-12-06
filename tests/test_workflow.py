@@ -698,3 +698,41 @@ class WorkflowTests(unittest.TestCase):
         snapshot = self.workflow.snapshot(self.reviewer,self.case)
         self.assertEqual([row["status"] for row in snapshot["intake_files"]],["extracted","failed"])
         self.assertEqual(len(snapshot["invoices"]),1)
+
+    def test_invoice_decision_without_free_text_rejects_all_blocking_findings(self):
+        bad_sale = json.loads(SALE)
+        bad_sale["totals"]["gross"] = "120.000"
+        purchase = self.workflow.upload_json(self.reviewer,self.case,expected_version=1,body=PURCHASE,role="purchase")
+        sale = self.workflow.upload_json(self.reviewer,self.case,expected_version=2,body=json.dumps(bad_sale).encode(),role="sale")
+        self.approve(purchase)
+        version = self.approve(sale)
+        version = self.workflow.complete_verification(self.reviewer,self.case,expected_version=version)
+        version = self.workflow.screen_fraud(self.reviewer,self.case,expected_version=version)
+        with self.assertRaises(Conflict):
+            self.workflow.decide_flagged_invoice(self.reviewer,self.case,expected_version=version,invoice_id=sale,decision="approve")
+        with self.assertRaises(AccessDenied):
+            self.workflow.decide_flagged_invoice(self.other,self.case,expected_version=version,invoice_id=sale,decision="reject")
+        version = self.workflow.decide_flagged_invoice(self.reviewer,self.case,expected_version=version,invoice_id=sale,decision="reject")
+        report = self.workflow.fraud_report(self.reviewer,self.case)
+        self.assertEqual(len(report["dispositions"]),len(report["findings"]))
+        self.assertTrue(all(row["decision"]=="exclude" for row in report["dispositions"]))
+        with self.assertRaises(Conflict):
+            self.workflow.decide_flagged_invoice(self.reviewer,self.case,expected_version=version,invoice_id=sale,decision="reject")
+        self.workflow.complete_fraud_review(self.reviewer,self.case,expected_version=version)
+
+    def test_invoice_decision_accepts_nonblocking_duplicate_suspicion(self):
+        purchase = self.workflow.upload_json(self.reviewer,self.case,expected_version=1,body=PURCHASE,role="purchase")
+        copy = self.workflow.upload_json(self.reviewer,self.case,expected_version=2,body=json.dumps(json.loads(PURCHASE),indent=2).encode(),role="purchase")
+        sale = self.workflow.upload_json(self.reviewer,self.case,expected_version=3,body=SALE,role="sale")
+        for invoice in (purchase,copy,sale):
+            version = self.approve(invoice)
+        version = self.workflow.complete_verification(self.reviewer,self.case,expected_version=version)
+        version = self.workflow.screen_fraud(self.reviewer,self.case,expected_version=version)
+        report = self.workflow.fraud_report(self.reviewer,self.case)
+        self.assertTrue(report["findings"])
+        invoice_id = report["findings"][0]["invoices"][0][0]
+        version = self.workflow.decide_flagged_invoice(self.reviewer,self.case,expected_version=version,invoice_id=invoice_id,decision="approve")
+        report = self.workflow.fraud_report(self.reviewer,self.case)
+        self.assertTrue(report["dispositions"])
+        self.assertTrue(all(row["decision"]=="dismiss" for row in report["dispositions"]))
+        self.workflow.complete_fraud_review(self.reviewer,self.case,expected_version=version)
