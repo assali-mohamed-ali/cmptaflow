@@ -55,6 +55,38 @@ class WorkflowTests(unittest.TestCase):
         self.company = self.workflow.create_company(self.reviewer, "Workflow test company")
         self.case = self.workflow.create_case(self.reviewer, company_id=self.company, request="Review demo invoices", period="2026-12")
 
+    def test_complete_workbook_pages(self):
+        from io import BytesIO
+        from openpyxl import Workbook
+        from app.reports import preview_sheet, SHEETS
+        book = Workbook()
+        book.active.title = SHEETS[0]
+        book.active.append(["Référence"])
+        for n in range(49):
+            book.active.append([f"pièce {n}"])
+        buffer = BytesIO()
+        book.save(buffer)
+        payload = buffer.getvalue()
+        self.assertEqual(preview_sheet(payload, 0, 3, 20)["rows"][-1], ("pièce 48",))
+        self.assertEqual(preview_sheet(payload, 0, 1, 20, "CE 48")["count"], 1)
+        with self.assertRaises(ValueError):
+            preview_sheet(payload, 0, 4, 20)
+
+    def test_scoped_question_preserves_mission_and_approvals(self):
+        before = self.workflow.snapshot(self.reviewer, self.case)
+        question = "Quelles factures restent à vérifier ?"
+        with patch("app.agent.choose_action") as router:
+            router.return_value.action = "pending_invoices"
+            result = self.workflow.ask(self.reviewer, self.case, question, before["version"])
+        after = self.workflow.snapshot(self.reviewer, self.case)
+        self.assertIn("0 facture", result["answer"])
+        self.assertEqual(after["request"], before["request"])
+        self.assertEqual(after["version"], before["version"])
+        self.assertEqual(after["conversation"], [["mission", before["request"]], ["expert", question], ["assistant", result["answer"]]])
+        self.assertNotIn(question.encode(), self.path.read_bytes())
+        with self.assertRaises(AccessDenied):
+            self.workflow.ask(self.other, self.case, question, before["version"])
+
     def attach(self):
         purchase = self.workflow.upload_json(self.reviewer, self.case, expected_version=1, body=PURCHASE, role="purchase")
         sale = self.workflow.upload_json(self.reviewer, self.case, expected_version=2, body=SALE, role="sale")
@@ -282,6 +314,12 @@ class WorkflowTests(unittest.TestCase):
         version = self.workflow.snapshot(self.reviewer, self.case)["version"]
         version = self.workflow.prepare_workbook(self.reviewer, self.case, expected_version=version)
         workbook = self.workflow.workbook_preview(self.reviewer, self.case)
+        first = self.workflow.workbook_sheet(self.reviewer, self.case, workbook["digest"], 1, 1, 20)
+        self.assertEqual([list(row) for row in first["rows"]], workbook["sheets"][1]["rows"][1:])
+        with self.assertRaises(Conflict):
+            self.workflow.workbook_sheet(self.reviewer, self.case, "stale", 1, 1, 20)
+        with self.assertRaises(AccessDenied):
+            self.workflow.workbook_sheet(self.other, self.case, workbook["digest"], 1, 1, 20)
         self.assertEqual(len(workbook["sheets"]), 7)
         self.assertIn("=2+2", str(workbook["sheets"]))
         with self.assertRaises(Conflict):

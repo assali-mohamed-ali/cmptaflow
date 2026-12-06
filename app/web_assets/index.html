@@ -53,7 +53,8 @@
         </section>
         <section id="intake" data-view="dossiers">
           <h1>Dossiers comptables</h1>
-          <div class="filters">
+          <button id="filterToggle" class="quiet" aria-controls="dossierFilters" aria-expanded="false">Filtres et tri</button>
+          <div class="filters" id="dossierFilters">
             <label>Recherche <input id="caseSearch" type="search" placeholder="Société, période ou statut"></label>
             <label>Société <select id="companyFilter"></select></label>
             <label>Période <select id="periodFilter"></select></label>
@@ -124,13 +125,18 @@
         <p id="clarification" class="help"></p>
         <button id="goToStep" type="button" class="quiet" hidden></button>
       </div>
-      <div class="assistant-layout">
+      <button id="focusConversation" class="quiet" aria-pressed="false" aria-controls="assistantLayout">Agrandir la conversation</button>
+      <div class="assistant-layout" id="assistantLayout">
         <aside><h3>Dossier</h3><p id="assistantContext"></p><p id="assistantDocuments" class="muted"></p>
-          <button id="assistantDocs" class="quiet" type="button">Ouvrir les documents</button>
+          <div id="assistantFiles"></div><button id="assistantDocs" class="quiet" type="button">Ouvrir les documents</button>
           <button id="assistantAnalysis" class="quiet" type="button" hidden>Voir l’analyse</button>
           <ol id="workflowSteps" class="steps"></ol>
         </aside>
         <div class="conversation"><h3>Échanges avec l’assistant</h3><div id="conversation"></div>
+          <form id="question" class="stack"><label>Question sur ce dossier
+            <textarea name="question" placeholder="Quelles factures restent à vérifier ?" maxlength="512" rows="2" required></textarea></label>
+            <div class="actions"><button>Poser la question</button><button type="button" id="attachFromChat" class="quiet">Ajouter des pièces</button></div>
+          </form>
           <details id="clarifyOptions"><summary>Préciser la demande</summary>
             <form id="clarify" class="stack"><label>Instruction pour l’assistant<textarea name="request" rows="3" maxlength="512" required></textarea></label>
               <button>Mettre à jour l’instruction</button></form>
@@ -191,7 +197,9 @@
     </section>
     <section id="emptyView" hidden><h2>Sélectionnez un dossier</h2><p>Ouvrez un dossier comptable pour voir ses documents, ses contrôles et son rapport.</p><button id="goDossiers" type="button">Voir mes dossiers</button></section>
     <section id="reviewPanel" data-view="verification" tabindex="-1" aria-label="Vérification documentaire" hidden>
-      <h2>Vérification documentaire</h2>
+      <h2>Vérification documentaire</h2><p id="reviewIdentity" role="status"></p>
+      <label class="split-control">Largeur de la pièce
+        <input id="splitWidth" type="range" min="35" max="65" value="53"></label>
       <div class="comparison">
         <div>
           <h3>Pièce originale</h3>
@@ -205,7 +213,9 @@
           </div>
           <div id="source"></div>
         </div>
-        <div><h3>Champs extraits</h3><div id="invoiceFields"></div>
+        <div><h3>Champs extraits</h3><div class="actions field-navigation"><span id="uncertainCount"></span>
+          <button id="previousUncertain" class="quiet" type="button" aria-label="Champ incertain précédent">Précédent</button>
+          <button id="nextUncertain" class="quiet" type="button" aria-label="Champ incertain suivant">Suivant</button></div><div id="invoiceFields"></div>
           <details><summary>Lignes de facture</summary><div id="invoiceLines"></div></details>
           <details><summary>Ventilation de TVA</summary><div id="invoiceVat"></div></details>
           <details><summary>Historique des corrections</summary><div id="correctionsHistory"></div></details>
@@ -215,17 +225,19 @@
       <p>Comparez les valeurs extraites à la facture. Si elles sont exactes, confirmez la facture.</p>
       <div class="actions">
         <button id="approve" type="button">Confirmer cette facture</button>
+        <button id="previousInvoice" class="quiet" type="button">Facture précédente</button>
+        <button id="nextInvoice" class="quiet" type="button">Facture suivante</button>
         <button id="closeInvoice" class="quiet" type="button">Retour aux factures</button>
       </div>
       <details id="correctionOptions">
         <summary>Corriger une valeur</summary>
         <form id="correction" class="stack">
           <label>Champ à corriger <select name="field" required></select></label>
-          <label>Valeur sur la facture <input name="value" maxlength="512"><small id="valueHelp"></small></label>
+          <p id="originalValue" class="muted"></p><label>Valeur sur la facture <input name="value" maxlength="512"><small id="valueHelp"></small></label>
           <label>Pourquoi cette correction ? <input name="reason" maxlength="512" placeholder="Ex. Le montant du PDF est différent" required></label>
           <div class="actions">
             <button>Enregistrer la correction</button>
-            <button id="suggestCorrection" class="quiet" type="button" hidden>Proposer une valeur à partir de la pièce</button>
+            <button id="suggestCorrection" class="quiet" type="button" hidden>Proposer une valeur à partir du texte OCR</button>
           </div>
         </form>
         <p id="candidate" role="status"></p>
@@ -285,6 +297,7 @@
       <div id="reportMetrics" class="metrics"></div>
       <div id="workbookSheets"></div>
       <div class="actions">
+        <strong id="workbookDecision"></strong>
         <button id="approveWorkbook" type="button" hidden>Approuver le classeur</button>
         <button id="releaseWorkbook" type="button" hidden>Valider la mise à disposition de ce classeur</button>
         <button id="downloadWorkbook" type="button" hidden>Télécharger le classeur Excel</button>

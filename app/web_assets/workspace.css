@@ -169,3 +169,52 @@ table button { text-align: start; }
 #approvePrivacy, #prepareAnalysis, #approveAnalysis > button, #workbookPanel > .actions { margin-top: 1rem; }
 
 .paginator { justify-content: flex-end; margin-top: .65rem; }
+
+#filterToggle { display: none; }
+#reviewIdentity { font-weight: 650; color: var(--ink); }
+#question { border-top: 1px solid #ced9d2; margin-top: 1rem; padding-top: 1rem; }
+.workbook-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.workbook-table { max-height: 65vh; }
+.workbook-table th { position: sticky; top: 0; background: #edf3ef; }
+@media (max-width: 800px) {
+  #filterToggle { display: inline-flex; }
+  #dossierFilters:not(.expanded) label:not(:first-child) { display: none; }
+}
+
+#dashboard .dashboard-columns > div { padding: clamp(.7rem, 1.6vw, 1.4rem); background: #fafbf8; border: 1px solid var(--line); border-radius: .65rem; }
+#dashboard .dashboard-columns h2:not(:first-child) { margin-top: 1.6rem; }
+#stats .metric, #reportMetrics .metric { align-content: start; min-height: 5.5rem; }
+#stats .metric:first-child { background: var(--forest); color: white; }
+#stats .metric:first-child span { color: #e0eee5; }
+#invoiceFields [data-status="uncertain"], #invoiceFields [data-status="missing"] { border-inline-start: 3px solid #be933e; padding-inline-start: .5rem; }
+.field-navigation { margin-bottom: .8rem; }
+#reviewPanel > .actions { position: sticky; bottom: 0; z-index: 1; background: white; border-block: 1px solid var(--line); padding-block: .6rem; }
+@media (min-width: 1100px) {
+  #reviewPanel .comparison { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); align-items: start; }
+  #reviewPanel .comparison > div:first-child { position: sticky; top: .5rem; }
+}
+
+#sourceVisual:is([data-zoom="125"], [data-zoom="175"]) .source-image img { width: 100%; }
+#sourceVisual[data-zoom="page"] .source-image { width: fit-content; }
+
+#focusConversation { margin-bottom: .7rem; }
+#assistantLayout.focused { grid-template-columns: minmax(0, 1fr); }
+#assistantLayout.focused > aside { display: none; }
+#assistantFiles button { display: block; max-width: 100%; overflow-wrap: anywhere; margin-bottom: .35rem; }
+#sheetPreview form { margin-bottom: .65rem; }
+#sheetPreview input[type="search"] { max-width: 22rem; }
+
+#reportMetrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+#reportMetrics b { font-size: clamp(1rem, 1.5vw, 1.4rem); white-space: nowrap; }
+
+.dossier-name small { display: block; max-width: 26ch; margin-top: .3rem; }
+.activity-timeline { list-style: none; padding-inline-start: .9rem; border-inline-start: 2px solid var(--line); }
+.activity-timeline li { margin-block: .8rem; }
+.activity-timeline time { display: block; color: var(--muted); font-size: .85rem; }
+#workbookPanel > .actions { position: sticky; bottom: 0; background: white; padding: .6rem; border-top: 1px solid var(--line); }
+.split-control { display: none; }
+@media (min-width: 1100px) {
+  .split-control { display: flex; gap: .75rem; align-items: center; color: var(--muted); margin-block: .4rem 1rem; }
+  .split-control input { max-width: 10rem; min-height: 1.5rem; accent-color: var(--action); }
+  #reviewPanel .comparison { grid-template-columns: minmax(0, var(--source-width, 53%)) minmax(0, 1fr); }
+}

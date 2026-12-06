@@ -87,6 +87,8 @@ def _api(workflow, environ, method, path):
     case_id, action = case_match.groups()
     if method == "GET" and action is None:
         return workflow.snapshot(token, case_id)
+    if method == "POST" and action == "question":
+        return workflow.ask(token, case_id, **_json_body(environ, "expected_version", "question"))
     if method == "POST" and action == "instruction":
         payload = _json_body(environ, "expected_version", "request")
         snapshot = workflow.snapshot(token, case_id)
@@ -117,12 +119,21 @@ def _api(workflow, environ, method, path):
         return workflow.analysis_preview(token, case_id)
     if method == "GET" and action == "workbook":
         return workflow.workbook_preview(token, case_id)
+    if method == "POST" and action == "workbook/sheet":
+        return workflow.workbook_sheet(token, case_id, **_json_body(environ, "digest", "sheet", "page", "size", "query"))
     if method == "GET" and action == "workbook/download":
         return workflow.download_workbook(token, case_id)
     page_match = PAGE_PATH.fullmatch(action or "")
     if method == "GET" and page_match is not None:
         invoice_id, number = page_match.groups()
-        return workflow.invoice_page(token, case_id, invoice_id, int(number))
+        query = parse_qs(environ.get("QUERY_STRING", ""), max_num_fields=3, keep_blank_values=True)
+        binding = None
+        if query:
+            keys = ("document", "source", "revision")
+            if set(query) != set(keys) or any(len(query[k]) != 1 for k in keys):
+                raise ValueError("Invalid document context")
+            binding = tuple(query[k][0] for k in keys)
+        return workflow.invoice_page(token, case_id, invoice_id, int(number), binding)
     if method == "POST" and action == "documents":
         version = int(environ.get("HTTP_X_CASE_VERSION", "0"))
         role = environ.get("HTTP_X_DOCUMENT_ROLE")

@@ -16,6 +16,8 @@ let auditEvents = [];
 let fraudReview = null;
 let currentSourcePage = 0;
 let sourcePreviewRequest;
+let invoiceRequest;
+let sourceReady = false;
 const mobileNav = matchMedia("(max-width: 800px)");
 
 const routes = {
@@ -58,6 +60,7 @@ function syncView() {
 }
 
 function navigate(view, focus = true) {
+  if (view !== "verification" && invoiceRequest) invalidateReview();
   activeView = view;
   byId("workspace").classList.remove("nav-open");
   byId("toggleNav").setAttribute("aria-expanded", String(!mobileNav.matches && !byId("workspace").classList.contains("compact")));
@@ -96,8 +99,8 @@ byId("compactNav").addEventListener("change", (event) => {
 byId("showToken").addEventListener("change", (event) => { byId("token").type = event.target.checked ? "text" : "password"; });
 
 
-async function api(path, method = "GET", payload, headers = {}) {
-  const options = {method, headers: {Authorization: "Bearer " + token, ...headers}};
+async function api(path, method = "GET", payload, headers = {}, signal) {
+  const options = {signal, method, headers: {Authorization: "Bearer " + token, ...headers}};
   if (payload instanceof File) {
     options.body = payload;
   } else if (payload !== undefined) {
@@ -189,16 +192,21 @@ function renderCases() {
   const visible = cases.filter((item) => (
     (!company || item.company_id === company) && (!period || item.period === period)
     && (!status || item.state === status)
-    && `${item.company_name} ${item.period} ${stageLabel(item.state)}`.toLocaleLowerCase().includes(query)
+    && `${item.company_name} ${item.period} ${item.mission} ${stageLabel(item.state)}`.toLocaleLowerCase().includes(query)
   ));
   const sort = byId("caseSort").value;
   if (sort === "company") visible.sort((a, b) => a.company_name.localeCompare(b.company_name, "fr"));
   if (sort === "period") visible.sort((a, b) => b.period.localeCompare(a.period));
   const page = pageRows("caseTable", visible, renderCases);
+  const dossierLink = item => {
+    const cell = element("div", null, "dossier-name");
+    cell.append(control(item.company_name, () => chooseCase(item.id)), element("small", item.mission));
+    return cell;
+  };
   byId("caseTable").replaceChildren(page.length ? table(
     ["Société", "Période", "Pièces", "Vérifiées", "Alertes", "État", "Dernière activité", "Rapport"],
     page.map((item) => [
-      control(item.company_name, () => chooseCase(item.id)), item.period, item.document_count,
+      dossierLink(item), item.period, item.document_count,
       `${item.verified_count}/${item.document_count}`, item.findings ?? "—", stageLabel(item.state),
       dateLabel(item.last_activity), reportStates.has(item.state) ? (item.state === "released" ? "Disponible" : "En attente") : "—",
     ]),
@@ -208,7 +216,11 @@ function renderCases() {
 function dashboardList(id, items, empty, view) {
   byId(id).replaceChildren(...(items.length ? items.slice(0, 6).map((item) => {
     const button = control(item.company_name, () => chooseCase(item.id, view), "quiet list-item");
-    button.append(element("small", `${item.period} · ${stageLabel(item.state)}`));
+    const action = id === "pendingCases" ? ({
+      review: "Vérifier les factures", fraud_review: "Examiner les signalements", privacy_review: "Examiner les données",
+      analysis_review: "Autoriser la requête", report_review: "Vérifier le classeur", release_review: "Valider la diffusion"
+    }[item.state] || stageLabel(item.state)) : stageLabel(item.state);
+    button.append(element("small", `${item.period} · ${action}`));
     return button;
   }) : [element("p", empty, "muted")]));
 }
@@ -283,13 +295,19 @@ function renderAgent(state) {
 }
 
 function renderAssistant(item) {
+  byId("attachFromChat").hidden = !["intake","review"].includes(item.state);
   byId("assistantAnalysis").hidden = byId("analysisPanel").hidden;
   byId("assistantContext").textContent = `${item.company_name} · ${item.period}`;
   const purchases = item.invoices.filter((invoice) => invoice.direction === "purchase").length;
   const sales = item.invoices.length - purchases;
   const remaining = item.invoices.filter((invoice) => !invoice.verified).length;
+  byId("assistantFiles").replaceChildren(...item.invoices.slice(0, 6).map(invoice =>
+    control(invoice.filename || invoice.reference || "Voir la facture", () => openInvoice(invoice.id))));
   byId("assistantDocuments").textContent = `${purchases} achat(s) · ${sales} vente(s) · ${remaining} à vérifier`;
-  const bubbles = [element("p", item.request, "expert-message")];
+  const turns = item.conversation || [];
+  const bubbles = turns.length ? turns.map(([role, message]) => element("p",
+    (role === "clarification" ? "Instruction précisée · " : "") + message,
+    role === "assistant" ? "" : "expert-message")) : [element("p", item.request, "expert-message")];
   if (item.invoices.length) bubbles.push(element("p", `${item.invoices.length} facture(s) extraite(s). ${remaining} à vérifier.`));
   if (fraudReview?.id === item.id) {
     const review = fraudReview.data;
@@ -297,6 +315,12 @@ function renderAssistant(item) {
   }
   if (item.plan.clarification) bubbles.push(element("p", item.plan.clarification));
   else bubbles.push(element("p", byId("nextAction").textContent));
+  if (remaining) {
+    const next = item.invoices.find(invoice => !invoice.verified);
+    bubbles.push(control("Vérifier " + (next.reference || next.filename || "la pièce suivante"), () => openInvoice(next.id)));
+  } else if (["fraud_review","privacy_review","analysis_review","report_review","released"].includes(item.state)) {
+    bubbles.push(control("Ouvrir " + stageLabel(item.state).toLocaleLowerCase(), () => navigate(workflowView(item.state))));
+  }
   byId("conversation").replaceChildren(...bubbles);
   byId("clarifyOptions").hidden = !["intake", "review"].includes(item.state);
   if (!byId("clarifyOptions").open && !byId("clarifyOptions").hidden) byId("clarify").elements.request.value = item.request;
@@ -359,6 +383,20 @@ async function coordinate({automatic = false} = {}) {
   const progress = element("p", "L’assistant traite le dossier…");
   progress.setAttribute("role", "status");
   byId("conversation").append(progress);
+  const poll = new AbortController();
+  const pollProgress = async () => {
+    if (poll.signal.aborted || selectedCase?.id !== id) return;
+    try {
+      const state = await api("/api/cases/" + id + "/agent", "GET", undefined, {}, poll.signal);
+      if (!poll.signal.aborted && selectedCase?.id === id && state.stage) {
+        progress.textContent = "Dernière étape enregistrée · " + stageLabel(state.stage);
+      }
+    } catch {
+      // The authorized run returns its own success or error.
+    }
+    if (!poll.signal.aborted) setTimeout(pollProgress, 2000);
+  };
+  setTimeout(pollProgress, 2000);
   coordinatorRun = (async () => {
     const url = "/api/cases/" + id;
     const current = await api(url);
@@ -368,6 +406,7 @@ async function coordinate({automatic = false} = {}) {
   try {
     await coordinatorRun;
   } finally {
+    poll.abort();
     progress.remove();
     coordinatorRun = null;
     button.disabled = false;
@@ -424,6 +463,7 @@ function focusSection(id) {
 }
 
 async function openCase(id) {
+  invalidateReview();
   const sequence = ++caseLoad;
   const base = "/api/cases/" + id;
   const item = await api(base);
@@ -439,6 +479,7 @@ async function openCase(id) {
   ]);
   if (sequence !== caseLoad) return false;
   const previous = selectedCase;
+  invalidateReview();
   selectedCase = item;
   analysisReview = analysisView;
   privacyReview = privacyView;
@@ -446,6 +487,7 @@ async function openCase(id) {
   if (previous?.id !== id) {
     pageNumbers.delete("invoices");
     pageNumbers.delete("audit");
+    byId("question").reset();
     byId("upload").reset();
     byId("uploadResults").replaceChildren();
   }
@@ -563,6 +605,8 @@ function renderPrivacy(item, review) {
     ["Pseudonymisés", "Identifiants de factures et références des preuves"],
     ["Retirés", "Pièces originales, identités, coordonnées bancaires et texte libre"],
     ["Contrôle de confidentialité", "Projection contrôlée lors de la préparation"],
+    ["Destination", "À autoriser à l’étape suivante. Ollama local par défaut."],
+    ["Correspondances", "Chiffrées dans le dossier local. Seuls les champs autorisés seront restaurés dans le classeur."],
     ["Empreinte de la projection", "SHA-256 " + review.digest],
   ]);
   byId("privacyBody").textContent = JSON.stringify(data, null, 2);
@@ -590,6 +634,7 @@ function fieldEvidence(invoice, path) {
 }
 
 async function focusEvidence(evidence) {
+  if (!sourceReady || !review?.invoice.evidence.includes(evidence)) return;
   const field = byId("correction").elements.field;
   if (!byId("correctionOptions").hidden && Array.from(field.options).some((option) => option.value === evidence.field)) {
     field.value = evidence.field;
@@ -625,8 +670,12 @@ function renderInvoiceFields(invoice) {
     const link = fieldEvidence(invoice, field);
     if (link?.source.box) term.append(control(name, () => focusEvidence(link)));
     else term.textContent = name;
+    row.dataset.status = link?.status || "";
     const status = link && evidenceLabels[link.status];
-    const confidence = link?.confidence == null ? "" : ` · confiance OCR ${Math.round(Number(link.confidence) * 100)} %`;
+    const alternative = link?.source.box && review?.source?.rows?.some(row =>
+      row.recognizer === "local-arabic-glyphs" && row.page === link.source.page &&
+      row.box.every((v, i) => Number(v) === Number(link.source.box[i])));
+    const confidence = alternative ? " · lecture optique alternative à vérifier" : link?.confidence == null ? "" : ` · confiance OCR ${Math.round(Number(link.confidence) * 100)} %`;
     const source = link?.source.page ? ` · page ${link.source.page}` : "";
     const description = element("dd", (value || "Non renseigné") + (status ? " · " + status : "") + confidence + source);
     row.append(term, description);
@@ -654,6 +703,9 @@ function renderInvoiceFields(invoice) {
 
 function showCorrectionHelp() {
   const field = byId("correction").elements.field.value;
+  const original = field && review ? field.slice(1).split("/").reduce((value, key) =>
+    value?.[key], {...review.invoice, totals: review.invoice.declared}) : null;
+  byId("originalValue").textContent = field ? "Valeur extraite : " + (original ?? "Manquante") : "";
   byId("candidate").textContent = "";
   const source = review?.invoice.evidence.find((item) => item.field === field);
   const supported = source?.source.box && ["missing", "uncertain"].includes(source.status);
@@ -662,12 +714,55 @@ function showCorrectionHelp() {
     : !field || field.endsWith("/description") || field === "/reference" ? "" : "Ex. 119.000. Laissez vide pour effacer la valeur.";
 }
 
-async function openInvoice(id) {
+function invalidateReview() {
+  invoiceRequest?.abort();
+  invoiceRequest = null;
+  review = null;
+  sourceReady = false;
+  byId("reviewPanel").hidden = true;
+  byId("sourceImage").removeAttribute("src");
+  byId("sourceBox").hidden = true;
+  byId("approve").disabled = true;
   sourcePreviewRequest?.abort();
   if (sourceUrl) URL.revokeObjectURL(sourceUrl);
   sourceUrl = null;
   currentSourcePage = 0;
-  review = await api(invoicePath(id));
+}
+
+async function openInvoice(id) {
+  invalidateReview();
+  const generation = caseLoad;
+  const dossier = selectedCase.id;
+  const controller = new AbortController();
+  invoiceRequest = controller;
+  let item;
+  try {
+    item = await api(invoicePath(id), "GET", undefined, {}, controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    throw error;
+  }
+  if (controller.signal.aborted || generation !== caseLoad || selectedCase?.id !== dossier || item.invoice.id !== id) return;
+  review = item;
+  byId("previousInvoice").disabled = selectedCase.invoices[0].id === id;
+  byId("nextInvoice").disabled = selectedCase.invoices.at(-1).id === id;
+  byId("reviewIdentity").textContent = (item.invoice.reference || "Facture") + " · Révision " + item.invoice.revision;
+  const uncertain = review.invoice.evidence.filter(link =>
+    ["missing", "uncertain"].includes(link.status) && fieldLabel(link.field));
+  byId("uncertainCount").textContent = uncertain.length + " champ(s) à vérifier";
+  let cursor = -1;
+  for (const [name, delta] of [["nextUncertain", 1], ["previousUncertain", -1]]) {
+    const button = byId(name);
+    button.disabled = !uncertain.length;
+    button.onclick = run(async () => {
+      if (!sourceReady || !uncertain.length) return;
+      cursor = (Math.max(cursor, delta < 0 ? 0 : -1) + delta + uncertain.length) % uncertain.length;
+      const link = uncertain[cursor];
+      byId("correctionOptions").open = true;
+      await focusEvidence(link);
+      if (review === item) byId("correction").elements.field.focus();
+    });
+  }
   const positioned = review.invoice.evidence.filter((item) => item.source.page && item.source.box);
   const sourceDetails = document.createElement("details");
   sourceDetails.open = positioned.length === 0;
@@ -701,6 +796,12 @@ async function openInvoice(id) {
   setZoom();
   navigate("verification");
   if (review.pages) await loadSourcePage(1);
+  else {
+    sourceReady = true;
+    byId("invoiceFields").inert = false;
+    byId("reviewPanel").setAttribute("aria-busy", "false");
+    byId("correction").inert = false;
+  }
 }
 
 async function loadSourcePage(page) {
@@ -708,8 +809,18 @@ async function loadSourcePage(page) {
   sourcePreviewRequest?.abort();
   const controller = new AbortController();
   sourcePreviewRequest = controller;
+  const active = review;
+  sourceReady = false;
+  byId("invoiceFields").inert = true;
+  byId("reviewPanel").setAttribute("aria-busy", "true");
+  byId("sourceImage").removeAttribute("src");
+  byId("sourceBox").hidden = true;
+  byId("approve").disabled = true;
+  byId("correction").inert = true;
+  currentSourcePage = 0;
   try {
-    const response = await fetch(invoicePath(review.invoice.id) + "/page/" + page, {
+    const binding = new URLSearchParams({document: active.document_id, source: active.source_digest, revision: active.digest});
+    const response = await fetch(invoicePath(active.invoice.id) + "/page/" + page + "?" + binding, {
       signal: controller.signal, headers: {Authorization: "Bearer " + token},
     });
     if (!response.ok) throw new Error("L’aperçu de cette page est indisponible. La facture reste enregistrée.");
@@ -717,22 +828,38 @@ async function loadSourcePage(page) {
     if (controller.signal.aborted) return;
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
     sourceUrl = URL.createObjectURL(blob);
+    const img = byId("sourceImage");
+    img.src = sourceUrl;
+    await img.decode();
+    if (controller.signal.aborted || review !== active) return;
+    sourceReady = true;
+    byId("invoiceFields").inert = false;
+    byId("reviewPanel").setAttribute("aria-busy", "false");
+    byId("correction").inert = false;
+    byId("approve").disabled = selectedCase.state !== "review" ||
+      selectedCase.invoices.find(invoice => invoice.id === active.invoice.id).verified;
     currentSourcePage = page;
     byId("sourcePage").value = page;
-    byId("sourceImage").src = sourceUrl;
+
   } catch (error) {
-    if (error.name !== "AbortError") throw error;
+    if (!controller.signal.aborted) {
+      byId("reviewPanel").setAttribute("aria-busy", "false");
+      throw error;
+    }
   }
 }
 
 async function showSourceAnchor() {
   const id = byId("sourceAnchor").value;
+  const active = review;
+  if (!active) return;
   const anchor = review.invoice.evidence.find((item) => item.id === id)?.source;
   const marker = byId("sourceBox");
-  marker.hidden = !anchor?.box;
+  marker.hidden = true;
   if (!anchor?.box) return;
   await loadSourcePage(anchor.page);
-  if (byId("sourceAnchor").value !== id) return;
+  if (review !== active || !sourceReady || byId("sourceAnchor").value !== id) return;
+  marker.hidden = false;
   const [left, top, right, bottom] = anchor.box.map(Number);
   Object.assign(marker.style, {
     left: `${100 * left}%`, top: `${100 * top}%`,
@@ -804,7 +931,7 @@ function renderFraud() {
     title.textContent = (fraudRules[finding.rule] || finding.rule) + " · " +
       ({low: "faible", medium: "modéré", high: "élevé"}[finding.risk] || finding.risk);
     const detail = document.createElement("p");
-    detail.textContent = `Observé : ${finding.observed}. Attendu : ${finding.expected}.`;
+    detail.textContent = explainFinding(finding);
     const evidence = document.createElement("details");
     const label = document.createElement("summary");
     label.textContent = "Références des preuves";
@@ -819,6 +946,29 @@ function renderFraud() {
     comparison.addEventListener("toggle", run(async () => {
       if (!comparison.open || facts.childElementCount) return;
       const rows = await api(casePath() + "/fraud/comparison?finding=" + encodeURIComponent(finding.id));
+      if (finding.rule === "abnormal_amount" && rows.length > 1) {
+        const amounts = rows.map(row => Number(row.gross));
+        const maximum = Math.max(...amounts);
+        if (amounts.every(Number.isFinite) && maximum > 0) {
+          const chart = element("figure");
+          chart.append(element("figcaption", "Montants TTC comparés"));
+          rows.forEach((row, index) => {
+            const bar = document.createElement("meter");
+            bar.min = 0;
+            bar.max = maximum;
+            bar.value = amounts[index];
+            bar.setAttribute("aria-label", row.reference || "Facture");
+            const line = element("p", (row.issued_on || "") + " · " + money(row.gross) + " ");
+            line.append(bar);
+            chart.append(line);
+          });
+          facts.append(chart);
+        }
+      }
+      if (rows.length && ["duplicate","near_duplicate"].includes(finding.rule)) {
+        facts.append(element("p", "Facture visée par la décision : " +
+          (rows.find(row => row.id === finding.invoices[0][0])?.reference || "Référence manquante")));
+      }
       facts.append(rows.length ? table(
         ["Facture", "Date", "Fournisseur", "TTC", ...(finding.rule === "bank_change" ? ["RIB masqué"] : [])],
         rows.map((invoice) => [
@@ -870,6 +1020,25 @@ function renderFraud() {
 byId("fraudRule").addEventListener("change", renderFraud);
 byId("fraudStatus").addEventListener("change", renderFraud);
 
+function explainFinding(finding) {
+  const {rule, observed, expected} = finding;
+  if (rule === "duplicate") return observed === "document digest"
+    ? "Les deux fichiers ont la même empreinte numérique."
+    : "Le fournisseur, la référence, la devise et le montant TTC correspondent.";
+  if (rule === "bank_change") return "Les coordonnées bancaires diffèrent de celles de la dernière facture vérifiée du fournisseur.";
+  if (rule === "near_duplicate") return observed.replace("days=", "Écart en jours : ")
+    .replace("gross delta=", "écart TTC : ").replace("reference similarity=", "similarité des références : ");
+  if (rule === "abnormal_amount") return "Montant de la facture : " + money(observed) + ". Seuil : " +
+    expected.replace("at most 3 × median", "trois fois la médiane de");
+  if (rule === "supplier_behavior") return observed.replace(" invoices on ", " factures le ") + " · historique : " +
+    expected.replace("one per day across ", "une par jour sur ").replace(" prior active days", " jours actifs précédents");
+  if (["vat", "arithmetic"].includes(rule) && [observed, expected].every(value => /^-?\d+(?:\.\d+)?$/.test(value))) {
+    return "Montant déclaré : " + money(observed) + " · calculé : " + money(expected) +
+      " · écart : " + money(Number(observed) - Number(expected));
+  }
+  return "Les informations de la pièce sont insuffisantes pour vérifier ce calcul.";
+}
+
 function showAnalysis() {
   const state = reportStates.has(selectedCase.state) ? "analysis_validated" : selectedCase.state;
   byId("analysisPanel").hidden = false;
@@ -904,6 +1073,7 @@ function showWorkbook() {
   byId("workbookPanel").hidden = false;
   byId("workbookDigest").textContent = workbook ? "SHA-256 " + workbook.digest : "";
   byId("workbookSummary").textContent = "7 feuilles · États financiers provisoires";
+  byId("workbookDecision").textContent = stageLabel(state) + (workbook ? " · Empreinte " + workbook.digest.slice(0,12) : "");
   const sheets = byId("workbookSheets");
   const names = ["Tableau de bord", "Factures vérifiées", "Journal comptable", "Grand livre",
     "Balance générale", "États financiers", "Fraude et audit"];
@@ -927,7 +1097,11 @@ function showWorkbook() {
   preview.id = "sheetPreview";
   preview.tabIndex = 0;
   preview.setAttribute("role", "tabpanel");
-  const showSheet = (index, focus = false) => {
+  let requestNumber = 0;
+  const report = workbook;
+  const dossier = selectedCase.id;
+  const showSheet = async (index, focus = false, page = 1, size = 20, query = "") => {
+    const request = ++requestNumber;
     for (const [position, tab] of Array.from(tabs.children).entries()) {
       tab.setAttribute("aria-selected", String(position === index));
       tab.tabIndex = position === index ? 0 : -1;
@@ -935,12 +1109,57 @@ function showWorkbook() {
     const sheet = workbookSheets[index];
     const button = tabs.children[index];
     preview.setAttribute("aria-labelledby", button.id);
-    const [headers, ...values] = sheet.rows;
+    const accountingLabels = {purchase: "Achat", sale: "Vente", included: "Incluse", excluded: "Exclue",
+      duplicate: "Doublon", vat: "TVA", arithmetic: "Écart de calcul", high: "Élevé", medium: "Modéré",
+      Finding: "Signalement", exclude: "Exclure", dismiss: "Écarté", total_debits: "Total débité",
+      total_credits: "Total crédité", invoice_profit: "Résultat sur factures"};
+    const [headers] = sheet.rows;
+    let values = sheet.rows.slice(1);
+    let count = values.length;
+    if (sheet.truncated) {
+      preview.textContent = "Chargement de la feuille…";
+      try {
+        const data = await api("/api/cases/" + dossier + "/workbook/sheet", "POST",
+          {digest: report.digest, sheet: index, page, size, query});
+        if (request !== requestNumber || workbook !== report) return;
+        values = data.rows;
+        count = data.count;
+      } catch (error) {
+        if (request === requestNumber) preview.textContent = error.message;
+        return;
+      }
+    }
     const grid = headers ? table(headers.map((header) => header || ""), values.map((row) =>
-      row.map((cell, column) => typeof cell === "number" && /TND|valeur/i.test(headers[column] || "") ? number.format(cell) : cell))) :
+      row.map((cell, column) => typeof cell === "number" && /TND|valeur/i.test(headers[column] || "") ? number.format(cell) :
+        ((index === 0 && column === 0 || index === 1 && [1, 2].includes(column) || index === 6 && column < 4) ? accountingLabels[cell] || cell : cell)))) :
       element("p", "Cette feuille est vide.");
     grid.classList.add("workbook-table");
-    preview.replaceChildren(grid, ...(sheet.truncated ? [element("p", "Aperçu limité aux 20 premières lignes. Le fichier Excel contient la feuille complète.", "muted")] : []));
+    preview.replaceChildren(grid);
+    if (sheet.truncated) {
+      const pages = Math.max(1, Math.ceil(count / size));
+      const previous = control("Précédente", () => showSheet(index, false, page - 1, size, query));
+      const next = control("Suivante", () => showSheet(index, false, page + 1, size, query));
+      previous.disabled = page === 1;
+      next.disabled = page === pages;
+      const limit = document.createElement("select");
+      limit.setAttribute("aria-label", "Lignes par page");
+      for (const n of [20, 50, 100]) limit.add(new Option(n + " lignes", n, false, n === size));
+      limit.onchange = () => showSheet(index, false, 1, Number(limit.value), query);
+      const search = element("form", null, "actions");
+      const input = document.createElement("input");
+      input.type = "search";
+      input.setAttribute("aria-label", "Chercher dans toute la feuille");
+      input.placeholder = "Chercher dans toute la feuille";
+      input.maxLength = 128;
+      input.value = query;
+      search.append(input, element("button", "Rechercher"));
+      search.onsubmit = event => {
+        event.preventDefault();
+        showSheet(index, false, 1, size, input.value.trim());
+      };
+      preview.prepend(search);
+      preview.append(previous, element("span", ` Page ${page} sur ${pages} · ${count} lignes `), next, limit);
+    }
     if (focus) button.focus();
   };
   for (const [index, sheet] of workbookSheets.entries()) {
@@ -1147,26 +1366,33 @@ byId("upload").addEventListener("submit", run(async (event) => {
 }));
 byId("agentForm").addEventListener("submit", run(() => coordinate()));
 byId("correction").addEventListener("submit", run(async (event) => {
+  if (!sourceReady || !review) return;
   const form = Object.fromEntries(new FormData(event.target));
+  const active = review;
   const id = review.invoice.id;
   await api(invoicePath(id) + "/correct", "POST", {
     ...form, value: form.value || null, expected_version: review.case_version, revision: review.invoice.revision,
   });
-  await openCase(selectedCase.id);
-  await openInvoice(id);
+  if (review !== active) return;
+  if (await openCase(selectedCase.id)) await openInvoice(id);
 }));
 byId("approve").addEventListener("click", run(async () => {
+  if (!sourceReady || !review) return;
+  const active = review;
   await api(invoicePath(review.invoice.id) + "/approve", "POST", {
     expected_version: review.case_version, revision: review.invoice.revision, digest: review.digest,
   });
-  await openCase(selectedCase.id);
+  if (review !== active || !await openCase(selectedCase.id)) return;
   await coordinate({automatic: true});
   if (activeView === "verification") navigate(workflowView(selectedCase.state));
 }));
 byId("suggestCorrection").addEventListener("click", run(async () => {
+  if (!sourceReady || !review) return;
   const form = byId("correction");
   const field = new FormData(form).get("field");
+  const active = review;
   const result = await api(invoicePath(review.invoice.id) + "/suggest", "POST", {field});
+  if (active !== review || field !== form.elements.field.value) return;
   byId("candidate").textContent = result.candidate
     ? `${fieldLabel(field)} · Proposition Ollama locale : ${result.candidate.value} · Preuve ${result.candidate.evidence_id} · Vérifiez la pièce avant d’enregistrer.`
     : "Le modèle local n’a confirmé aucune valeur à partir de cette pièce.";
@@ -1266,8 +1492,14 @@ const operationLabels = {
 const operationLabel = (value) => operationLabels[value] || value.replaceAll(".", " · ");
 
 function recentActivity(events) {
-  const list = element("ul");
-  list.append(...events.slice(-4).reverse().map((event) => element("li", operationLabel(event.event) + " · " + dateLabel(event.at))));
+  const list = element("ol", null, "activity-timeline");
+  list.append(...events.slice(-4).reverse().map(event => {
+    const line = element("li");
+    const stamp = element("time", dateLabel(event.at));
+    stamp.dateTime = event.at;
+    line.append(element("strong", operationLabel(event.event)), stamp);
+    return line;
+  }));
   byId("recentActivity").replaceChildren(events.length ? list : element("p", "Aucune opération enregistrée.", "muted"));
 }
 
@@ -1288,7 +1520,10 @@ function renderAudit() {
 
 async function loadAudit() {
   if (!selectedCase) return;
-  auditEvents = await api(casePath() + "/audit");
+  const dossier = selectedCase.id;
+  const events = await api(casePath() + "/audit");
+  if (dossier !== selectedCase?.id) return;
+  auditEvents = events;
   renderAudit();
   recentActivity(auditEvents);
 }
@@ -1314,3 +1549,49 @@ byId("clarify").addEventListener("submit", run(async (event) => {
     button.disabled = false;
   }
 }));
+
+byId("attachFromChat").addEventListener("click", () => navigate("documents"));
+byId("question").addEventListener("keydown", event => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    event.currentTarget.requestSubmit();
+  }
+});
+byId("question").addEventListener("submit", run(async event => {
+  const form = event.target;
+  const item = selectedCase;
+  const button = form.querySelector("button");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await api(casePath() + "/question", "POST", {question: form.elements.question.value, expected_version: item.version});
+    if (selectedCase.id !== item.id) return;
+    form.reset();
+    await openCase(item.id);
+  } finally {
+    button.disabled = false;
+  }
+}));
+
+for (const [id, delta] of [["previousInvoice", -1], ["nextInvoice", 1]]) {
+  byId(id).addEventListener("click", run(async () => {
+    const invoices = selectedCase.invoices;
+    const index = invoices.findIndex(item => item.id === review?.invoice.id);
+    if (index >= 0 && invoices[index + delta]) await openInvoice(invoices[index + delta].id);
+  }));
+}
+byId("filterToggle").addEventListener("click", event => {
+  const expanded = event.currentTarget.getAttribute("aria-expanded") !== "true";
+  event.currentTarget.setAttribute("aria-expanded", String(expanded));
+  byId("dossierFilters").classList.toggle("expanded", expanded);
+});
+
+byId("focusConversation").addEventListener("click", event => {
+  const expanded = event.currentTarget.getAttribute("aria-pressed") !== "true";
+  event.currentTarget.setAttribute("aria-pressed", String(expanded));
+  byId("assistantLayout").classList.toggle("focused", expanded);
+});
+
+byId("splitWidth").addEventListener("input", event => {
+  byId("reviewPanel").style.setProperty("--source-width", event.target.value + "%");
+});

@@ -2,7 +2,7 @@ const byId = (id) => document.getElementById(id);
 
 const number = new Intl.NumberFormat("fr-TN", {minimumFractionDigits: 3, maximumFractionDigits: 3});
 const money = (value) => value == null || value === "" ? "—" : number.format(Number(value)) + " TND";
-const dateLabel = (value) => value ? new Date(value).toLocaleString("fr-TN", {dateStyle: "short", timeStyle: "short"}) : "—";
+const dateLabel = (value) => value ? new Date(value).toLocaleString("fr-TN", {dateStyle: "short", timeStyle: "short", timeZone: "Africa/Tunis"}) : "—";
 
 function element(tag, value, className) {
   const item = document.createElement(tag);

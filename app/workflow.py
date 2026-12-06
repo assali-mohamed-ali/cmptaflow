@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS case_intents(
     case_id TEXT PRIMARY KEY REFERENCES cases(id),
     intent TEXT NOT NULL CHECK (intent IN ('accounting_report','fraud_review','invoice_review'))
 );
+CREATE TABLE IF NOT EXISTS conversation(
+    case_id TEXT NOT NULL REFERENCES cases(id), sequence INTEGER NOT NULL, body BLOB NOT NULL,
+    PRIMARY KEY(case_id, sequence)
+);
 CREATE TABLE IF NOT EXISTS documents(
     case_id TEXT NOT NULL REFERENCES cases(id), id TEXT NOT NULL,
     invoice_id TEXT NOT NULL, body BLOB NOT NULL, digest TEXT NOT NULL,
@@ -453,6 +457,7 @@ class Workflow:
             for row in rows:
                 current = {key: row[key] for key in ("id", "period", "state", "version", "company_id", "company_name",
                                                      "document_count", "verified_count", "last_activity")}
+                current["mission"] = self._request(row)
                 current["findings"] = None
                 current["unresolved_findings"] = None
                 if row["screening_version"] is not None and row["state"] not in ("review", "verified"):
@@ -462,12 +467,62 @@ class Workflow:
                 results.append(current)
             return results
 
+    def _append_turn(self, db, case, speaker, message):
+        seq = db.execute("SELECT COALESCE(MAX(sequence), 0)+1 FROM conversation WHERE case_id=?",
+                         (case["id"],)).fetchone()[0]
+        body = self._seal(json.dumps([speaker, message]).encode(), case["client_id"], case["id"], "turn", str(seq))
+        db.execute("INSERT INTO conversation VALUES (?, ?, ?)", (case["id"], seq, body))
+
+    def ask(self, token, case_id, question, expected_version):
+        if not isinstance(question, str) or not 1 <= len(question.strip()) <= 512:
+            raise ValueError("Saisissez une question de 1 à 512 caractères.")
+        snapshot = self.snapshot(token, case_id)
+        if snapshot["version"] != expected_version:
+            raise Conflict("Actualisez le dossier.")
+        from app.agent import choose_action
+        choice = choose_action({
+            "task": "Route this read-only follow-up: pending invoices, fraud findings, balance sheet prerequisites, "
+                    "or unsupported. Never execute or approve an operation.",
+            "question": question,
+        }, ("pending_invoices", "fraud_findings", "balance_requirements", "unsupported")).action
+        if choice == "pending_invoices":
+            invoices = snapshot["invoices"]
+            remaining = [row for row in invoices if not row["verified"]]
+            answer = f"{len(invoices)} facture(s) dans le dossier. {len(remaining)} à vérifier."
+            if remaining:
+                answer += " Prochaine pièce : " + (remaining[0]["reference"] or remaining[0]["filename"] or "Sans référence")
+        elif choice == "fraud_findings":
+            if snapshot["state"] in ("intake", "review", "verified"):
+                answer = "Le contrôle des anomalies reste à exécuter après la vérification des factures."
+            else:
+                report = self.fraud_report(token, case_id)
+                answer = (f"{len(report['findings'])} signalement(s), {len(report['dispositions'])} décision(s) enregistrée(s). "
+                          "Le détail des preuves est disponible dans le contrôle de fraude.")
+        elif choice == "balance_requirements":
+            answer = ("Les factures documentent les achats et les ventes. Un bilan complet nécessite les soldes "
+                      "d’ouverture et les autres écritures, notamment de banque, de capitaux et d’immobilisations.")
+        else:
+            answer = "Je peux indiquer les factures restant à vérifier et les informations nécessaires au bilan."
+        with self._transaction(write=True) as db:
+            session = self._session(db, token)
+            case = self._case(db, session, case_id, expected_version)
+            if snapshot["version"] != case["version"]:
+                raise Conflict("Actualisez le dossier.")
+            if not db.execute("SELECT 1 FROM conversation WHERE case_id=? LIMIT 1", (case_id,)).fetchone():
+                self._append_turn(db, case, "mission", self._request(case))
+            self._append_turn(db, case, "expert", question)
+            self._append_turn(db, case, "assistant", answer)
+        return {"answer": answer}
+
     def clarify(self, token, case_id, *, expected_version, request, intent):
         with self._transaction(write=True) as db:
             session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("intake", "review"))
             ingestion.plan_intake(request, case["period"], (), client_id=case["client_id"], case_id=case_id,
                                   assessed=True, intent=intent)
+            if not db.execute("SELECT 1 FROM conversation WHERE case_id=? LIMIT 1", (case_id,)).fetchone():
+                self._append_turn(db, case, "mission", self._request(case))
+            self._append_turn(db, case, "clarification", request)
             encrypted = self._seal(request.encode(), case["client_id"], case_id, "request")
             db.execute("UPDATE cases SET request=? WHERE id=?", (encrypted, case_id))
             db.execute(
@@ -513,6 +568,9 @@ class Workflow:
                     "verified": approvals.get((invoice.id, invoice.revision)) == digest,
                 })
             return {
+                "conversation": [json.loads(self._open(turn["body"], case["client_id"], case_id, "turn", str(turn["sequence"])))
+                                 for turn in db.execute("SELECT sequence,body FROM conversation WHERE case_id=? ORDER BY sequence",
+                                                        (case_id,))],
                 "id": case_id, "request": case_request, "period": case["period"], "role": session.role,
                 "company_id": case["company_id"], "company_name": case["company_name"],
                 "version": case["version"], "state": case["state"],
@@ -582,16 +640,20 @@ class Workflow:
                 (item.source.page or 0 for item in invoice.evidence), default=0,
             )
             return {
-                "source": source, "pages": pages,
+                "source": source, "pages": pages, "document_id": document["id"], "source_digest": document["digest"],
                 "invoice": asdict(invoice), "digest": verification.invoice_digest(invoice),
                 "case_version": case["version"],
             }
 
-    def invoice_page(self, token, case_id, invoice_id, page):
+    def invoice_page(self, token, case_id, invoice_id, page, binding=None):
         with self._transaction() as db:
             session = self._session(db, token)
             case = self._case(db, session, case_id)
             document = self._document(db, case_id, invoice_id)
+            if binding is not None:
+                invoice = self._invoice(db, case, document)
+                if binding != (document["id"], document["digest"], verification.invoice_digest(invoice)):
+                    raise Conflict("La pièce ou sa révision a changé.")
             extracted = self._extraction(db, case, document)
             if extracted is None:
                 raise ValueError("This invoice has no visual source page")
@@ -1072,6 +1134,15 @@ class Workflow:
                 "analysis_digest": row["analysis_digest"], "audit_cutoff": row["audit_cutoff"],
                 "sheets": reports.preview_workbook(body),
             }
+
+    def workbook_sheet(self, token, case_id, digest, sheet, page, size, query=""):
+        with self._transaction() as db:
+            session = self._session(db, token)
+            case = self._case(db, session, case_id, states=("report_review", "release_review", "released"))
+            row, body = self._workbook(db, case)
+            if row["digest"] != digest:
+                raise Conflict("Le classeur a changé depuis son ouverture")
+        return reports.preview_sheet(body, sheet, page, size, query)
 
     def approve_workbook(self, token, case_id, *, expected_version, digest):
         with self._transaction(write=True) as db:
