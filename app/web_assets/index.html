@@ -108,8 +108,8 @@
         <fieldset>
           <legend>Vos documents</legend>
           <div class="columns">
-            <label class="mission-folder"><span class="folder-symbol simple-only" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.6"/></svg></span><span class="folder-title">Achats</span><span class="folder-subtitle">Factures reçues</span><input aria-label="Factures reçues · Achats" id="draftPurchase" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="purchaseCount" class="simple-only">Choisir le dossier Achats</small></label>
-            <label class="mission-folder"><span class="folder-symbol simple-only" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.6"/></svg></span><span class="folder-title">Ventes</span><span class="folder-subtitle">Factures émises</span><input aria-label="Factures émises · Ventes" id="draftSale" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="saleCount" class="simple-only">Choisir le dossier Ventes</small></label>
+            <label class="mission-folder"><span class="folder-symbol simple-only" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.6"/></svg></span><span class="folder-title">Dépenses</span><span class="folder-subtitle">Factures reçues</span><input aria-label="Factures reçues · Dépenses" id="draftPurchase" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="purchaseCount" class="simple-only">Choisir le dossier Dépenses</small></label>
+            <label class="mission-folder"><span class="folder-symbol simple-only" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.6"/></svg></span><span class="folder-title">Charges</span><span class="folder-subtitle">Factures émises</span><input aria-label="Factures émises · Charges" id="draftSale" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="saleCount" class="simple-only">Choisir le dossier Charges</small></label>
           </div>
           <div class="format-line"><p class="help">PDF, images, JSON, XML, Excel</p>
           <button id="fileMode" class="quiet simple-only" type="button">Importer des fichiers séparés</button></div>
@@ -195,8 +195,8 @@
       <details class="review-intake" id="reviewIntake" open><summary>Ajouter des pièces</summary><form id="upload" class="stack">
         <div class="columns">
           <label>Type de factures
-            <select name="role" required><option value="">Choisissez un type</option><option value="purchase">Achats</option><option value="sale">Ventes</option></select>
-            <small>Achats si votre société a reçu les factures. Ventes si elle les a émises.</small>
+            <select name="role" required><option value="">Choisissez un type</option><option value="purchase">Dépenses</option><option value="sale">Charges</option></select>
+            <small>Dépenses si votre société a reçu les factures. Charges si elle les a émises.</small>
           </label>
           <label id="dropZone" class="drop-zone">Déposez des fichiers ici ou choisissez-les
             <input name="file" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple required>

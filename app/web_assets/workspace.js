@@ -83,7 +83,7 @@ function renderLivePlan(item) {
   byId("livePlanIntent").textContent=title[intent]||intent||"Mission";
   const steps=[
     ["Comprendre la demande","done","Intention enregistrée"],
-    ["Identifier les pièces",item.missing_roles.length?"waiting":"done",item.missing_roles.length?item.missing_roles.map(x=>x==="purchase"?"Achats":"Ventes").join(", ")+" manquants":"Rôles requis présents"],
+    ["Identifier les pièces",item.missing_roles.length?"waiting":"done",item.missing_roles.length?item.missing_roles.map(x=>x==="purchase"?"Dépenses":"Charges").join(", ")+" manquant(s)":"Rôles requis présents"],
     ["Extraire les données",intakeBusy?"running":failed?"waiting":item.invoices.length?"done":"waiting",item.invoices.length+" facture(s) · "+failed+" fichier(s) non résolu(s)"],
     ["Vérifier les factures",post?"done":failed||intakeBusy?"pending":"waiting",verified+"/"+item.invoices.length+" confirmées"],
   ];
@@ -187,7 +187,7 @@ if (simpleMode) {
   }
   setActivityCollapsed(matchMedia("(max-width: 950px)").matches);
   toggle.addEventListener("click", () => setActivityCollapsed(panel.dataset.collapsed !== "true"));
-  for (const [id, count, name] of [["draftPurchase","purchaseCount","Achats"],["draftSale","saleCount","Ventes"]]) {
+  for (const [id, count, name] of [["draftPurchase","purchaseCount","Dépenses"],["draftSale","saleCount","Charges"]]) {
     const input = byId(id);
     input.setAttribute("webkitdirectory", "");
     input.addEventListener("change", () => {
@@ -202,8 +202,8 @@ if (simpleMode) {
       byId(id).closest(".mission-folder").dataset.selected = "false";
       byId(id).toggleAttribute("webkitdirectory", !directory);
     }
-    byId("purchaseCount").textContent = directory ? "Choisir les fichiers d’achats" : "Choisir le dossier Achats";
-    byId("saleCount").textContent = directory ? "Choisir les fichiers de ventes" : "Choisir le dossier Ventes";
+    byId("purchaseCount").textContent = directory ? "Choisir les fichiers de dépenses" : "Choisir le dossier Dépenses";
+    byId("saleCount").textContent = directory ? "Choisir les fichiers de charges" : "Choisir le dossier Charges";
     byId("fileMode").textContent = directory ? "Choisir des dossiers complets" : "Importer des fichiers séparés";
   });
   setInterval(refreshLive, 1200);
@@ -778,7 +778,7 @@ function guideCase(item, remaining) {
   let instruction = instructions[item.state];
   if (!instruction || !item.invoices.length) {
     instruction = !item.invoices.length
-      ? ["Sélectionnez Achats ou Ventes, puis importez vos premières factures."]
+      ? ["Sélectionnez Dépenses ou Charges, puis importez vos premières factures."]
       : remaining
         ? ["Ouvrez chaque facture à vérifier et comparez les valeurs avec la pièce d’origine.", "documentList", "Voir les factures à vérifier"]
         : item.missing_roles.length
@@ -854,7 +854,7 @@ async function openCase(id) {
   byId("caseHeading").textContent = item.company_name;
   byId("caseSummary").textContent = `${item.period} · ${stageLabel(item.state)}`;
   byId("missing").textContent = canUpload && item.invoices.length > 0 && item.missing_roles.length
-    ? "Factures manquantes : " + item.missing_roles.map((role) => ({purchase: "achats", sale: "ventes"}[role])).join(", ") : "";
+    ? "Factures manquantes : " + item.missing_roles.map((role) => ({purchase: "dépenses", sale: "charges"}[role])).join(", ") : "";
   byId("clarification").textContent = canUpload && remaining && item.plan?.missing_fields.length
     ? "Certaines valeurs extraites sont incertaines. Comparez-les à la pièce d’origine." : "";
   byId("upload").hidden = !canUpload;
@@ -955,7 +955,7 @@ async function openManualIntake(item, file, article) {
   const origin=field(identity,"origin_reference","Facture d’origine (si connue)");
   origin.parentElement.hidden=true;
   kind.addEventListener("change",()=>{origin.parentElement.hidden=kind.value!=="credit_note";});
-  form.append(element("p",(file.role==="purchase"?"Achat":"Vente")+" · TND","muted"),identity);
+  form.append(element("p",(file.role==="purchase"?"Dépense":"Charge")+" · TND","muted"),identity);
   const parties=element("div",null,"manual-fields");
   for(const [key,title] of [["supplier","Fournisseur"],["customer","Client"]]){
     field(parties,key+"_name",title,{required:true});
@@ -1052,7 +1052,7 @@ function renderExtractionSummary() {
     const article = element("article",null,"extraction-issue");
     article.dataset.intakeId = file.id;
     article.dataset.status = file.status;
-    article.append(element("strong",file.filename),element("small", (file.role === "purchase" ? "Achat" : "Vente") + " · " + (file.format || file.filename.split(".").at(-1) || "Format inconnu").toUpperCase()));
+    article.append(element("strong",file.filename),element("small", (file.role === "purchase" ? "Dépense" : "Charge") + " · " + (file.format || file.filename.split(".").at(-1) || "Format inconnu").toUpperCase()));
     article.append(element("p",file.reason || (file.status==="pending" ? "Extraction interrompue ou fichier non encore traité." : "Fichier non extrait.")));
     if(file.status==="excluded") article.append(element("p",file.decision_reason?"Exclu par l’expert : "+file.decision_reason:"Exclu par l’expert","muted"));
     const actions=element("div",null,"extraction-actions");
@@ -1105,7 +1105,7 @@ function renderExtractionSummary() {
   button.hidden=!editable||!remaining;
   button.disabled=intakeBusy||unresolved.length>0;
   button.textContent=item.invoices.some(invoice=>invoice.verified)?"Reprendre la vérification":"Commencer la vérification";
-  byId("verificationHint").textContent=intakeBusy?"L’agent analyse les fichiers.":unresolved.length?"Résolvez ou excluez les fichiers non extraits avant de continuer.":remaining?remaining+" facture(s) restante(s) à vérifier.":item.invoices.length && item.missing_roles.length?"Toutes les factures extraites sont vérifiées. Ajoutez les pièces "+item.missing_roles.map(role=>role==="purchase"?"d’achats":"de ventes").join(" et ")+" manquantes.":item.invoices.length?"Toutes les factures extraites ont été vérifiées.":"Aucune facture exploitable.";
+  byId("verificationHint").textContent=intakeBusy?"L’agent analyse les fichiers.":unresolved.length?"Résolvez ou excluez les fichiers non extraits avant de continuer.":remaining?remaining+" facture(s) restante(s) à vérifier.":item.invoices.length && item.missing_roles.length?"Toutes les factures extraites sont vérifiées. Ajoutez les pièces "+item.missing_roles.map(role=>role==="purchase"?"de dépenses":"de charges").join(" et ")+" manquantes.":item.invoices.length?"Toutes les factures extraites ont été vérifiées.":"Aucune facture exploitable.";
 }
 
 async function resolveIntake(item,file,replacement) {
@@ -1154,7 +1154,7 @@ function renderDocuments() {
     summary.append(
       control(invoice.filename || invoice.reference || "Ouvrir la facture", () => openInvoice(invoice.id)),
       element("small", [invoice.reference, invoice.id.slice(0,8)].filter(Boolean).join(" · ")),
-      element("small", [invoice.direction === "purchase" ? "Achat" : "Vente", (invoice.direction === "sale" ? invoice.customer : invoice.supplier), invoice.issued_on].filter(Boolean).join(" · "))
+      element("small", [invoice.direction === "purchase" ? "Dépense" : "Charge", (invoice.direction === "sale" ? invoice.customer : invoice.supplier), invoice.issued_on].filter(Boolean).join(" · "))
     );
     return [summary, invoice.description, money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
       element("span", invoice.verified ? "Vérifiée" : "À vérifier", "invoice-state")];
@@ -1219,7 +1219,7 @@ function renderPrivacy(item, review) {
   const excluded = data.invoices.filter((invoice) => invoice.category_code === "excluded").length;
   byId("privateSummary").replaceChildren(table(
     ["Référence", "Sens", "TTC"], item.invoices.map((invoice) =>
-      [invoice.reference, invoice.direction === "purchase" ? "Achat" : "Vente", money(invoice.totals.gross)]),
+      [invoice.reference, invoice.direction === "purchase" ? "Dépense" : "Charge", money(invoice.totals.gross)]),
   ));
   entries("protectedSummary", [
     ["Factures incluses", data.invoices.length - excluded], ["Factures exclues", excluded],
@@ -1812,7 +1812,7 @@ function showWorkbook() {
   const overview = new Map(workbookSheets[0]?.rows.slice(1) || []);
   const statements = new Map((workbookSheets[5]?.rows.slice(1) || []).map(([, label, value]) => [label, value]));
   const totals = [
-    ["Ventes HT", statements.get("Produits facturés TND")], ["Achats HT", statements.get("Achats facturés TND")],
+    ["Charges HT", statements.get("Produits facturés TND")], ["Dépenses HT", statements.get("Achats facturés TND")],
     ["TVA collectée", statements.get("TVA collectée TND")], ["TVA déductible", statements.get("TVA déductible TND")],
     ["TVA nette", statements.get("TVA nette TND")], ["Résultat sur factures", overview.get("invoice_profit")],
     ["Total débité", overview.get("total_debits")], ["Total crédité", overview.get("total_credits")],
@@ -1821,7 +1821,7 @@ function showWorkbook() {
     ["Factures exclues", overview.get("Factures exclues") ?? (workbookSheets[1]?.truncated ? "—" :
       workbookSheets[1]?.rows.slice(1).filter((row) => row[2] === "excluded").length ?? "—")],
   ]);
-  const primaryLabels = ["Résultat sur factures", "Ventes HT", "Achats HT", "TVA nette"];
+  const primaryLabels = ["Résultat sur factures", "Charges HT", "Dépenses HT", "TVA nette"];
   metrics("reportMetrics", simpleMode ? primaryLabels.map(label => reportValues.find(row => row[0] === label)) : reportValues);
   if (simpleMode) entries("reportSecondary", reportValues.filter(row => !primaryLabels.includes(row[0])));
   if (simpleMode) byId("workbookDecision").textContent = state === "released" ? "Classeur validé et disponible" : "Vérifiez les chiffres avant de valider le classeur.";
@@ -1844,7 +1844,7 @@ function showWorkbook() {
     const sheet = workbookSheets[index];
     const button = tabs.children[index];
     preview.setAttribute("aria-labelledby", button.id);
-    const accountingLabels = {purchase: "Achat", sale: "Vente", included: "Incluse", excluded: "Exclue",
+    const accountingLabels = {purchase: "Dépense", sale: "Charge", included: "Incluse", excluded: "Exclue",
       duplicate: "Doublon", vat: "TVA", arithmetic: "Écart de calcul", high: "Élevé", medium: "Modéré",
       Finding: "Signalement", exclude: "Exclure", dismiss: "Écarté", total_debits: "Total débité",
       total_credits: "Total crédité", invoice_profit: "Résultat sur factures"};
@@ -2078,8 +2078,8 @@ byId("create").addEventListener("submit", run(async (event) => {
   byId("draftPurchase").value = "";
   byId("draftSale").value = "";
   for (const id of ["draftPurchase","draftSale"]) byId(id).closest(".mission-folder").dataset.selected = "false";
-  byId("purchaseCount").textContent = "Choisir le dossier Achats";
-  byId("saleCount").textContent = "Choisir le dossier Ventes";
+  byId("purchaseCount").textContent = "Choisir le dossier Dépenses";
+  byId("saleCount").textContent = "Choisir le dossier Charges";
   if (uploads.length) {
     if (simpleMode) {
       byId("reviewIntake").open = false;
@@ -2131,7 +2131,7 @@ async function importFiles(item, uploads) {
     version=manifest.version;registered.push(...manifest.ids);
     for(const [index,{file,role}] of uploads.entries()){
       const entry=entries[index];
-      const direction=role==="purchase"?"Achat":"Vente";
+      const direction=role==="purchase"?"Dépense":"Charge";
       entry.textContent=file.name+" · "+direction+" · Extraction en cours…";
       if(!file.size||file.size>fileLimit){entry.textContent=file.name+" · Échec · Taille non autorisée";continue;}
       try{
