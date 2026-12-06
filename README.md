@@ -63,8 +63,7 @@ credential configuration. Successful inference requires a separate probe.
 ### Upgrade an existing database
 
 Back up the SQLite database, any SQLite WAL and checkpoint files, and the
-storage key. Setup applies schema v3, which creates expert credentials and
-company assignments. Legacy tokens cannot authenticate. A trusted operator
+storage key. Setup brings the database to schema v4. It preserves the expert credentials and company assignments introduced in v3 and adds encrypted document metadata. Legacy tokens cannot authenticate. A trusted operator
 provisions a new expert, creates the intended company in the UI, then runs
 `python -m app.web adopt-legacy WORKSPACE EXPERT COMPANY_ID CASE_ID` with the
 same storage key. Assignment verifies the encrypted request and preserves the
@@ -103,7 +102,12 @@ with Node.js 20 or newer and make the installation available on `NODE_PATH`. Run
 `python -m scripts.run_browser_acceptance --browser /path/to/chromium` with
 Ollama, Poppler and Tesseract available. Node is needed only for browser acceptance. The script uses an isolated
 case, simulated expert clicks and a verified seven-sheet workbook under
-`data/browser-acceptance`.
+`data/browser-acceptance`. Add `--screenshots docs/screenshots` to capture the
+synthetic screens. Add `--accessibility` with `axe-core@4.10.3` installed on
+`NODE_PATH` to check the key desktop and mobile screens.
+
+See the [interface and demonstration guide](docs/WORKSPACE_UI.md) and the
+[OCR benchmark](docs/OCR_BENCHMARK.md).
 
 ## Local coordinator
 
