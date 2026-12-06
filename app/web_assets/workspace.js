@@ -670,6 +670,7 @@ async function openCase(id) {
   guideCase(item, remaining);
   byId("finishReview").hidden = !reviewer || item.state !== "review";
   byId("validateSelected").hidden = !reviewer || item.state !== "review";
+  byId("selectAllInvoices").hidden = !reviewer || item.state !== "review";
   byId("startScreening").hidden = !reviewer || item.state !== "verified" || item.assessed_intent === "invoice_review";
   byId("finishReview").disabled = item.missing_roles.length > 0 || item.invoices.some((invoice) => !invoice.verified);
   byId("showAudit").hidden = !reviewer;
@@ -1588,6 +1589,12 @@ byId("validateSelected").addEventListener("click", run(async () => {
   }
   await refreshCases(selectedCase.id);
   await coordinate({automatic: true});
+}));
+byId("selectAllInvoices").addEventListener("click", run(() => {
+  const boxes = Array.from(byId("invoices").querySelectorAll('input[type="checkbox"][data-invoice-id]'));
+  const selectable = boxes.filter((box) => !box.disabled);
+  const allChecked = selectable.length > 0 && selectable.every((box) => box.checked);
+  for (const box of selectable) box.checked = !allChecked;
 }));
 byId("startScreening").addEventListener("click", run(async () => {
   await api(casePath() + "/fraud", "POST", {expected_version: selectedCase.version});
