@@ -8,7 +8,7 @@ Update this file in each pull request that changes the status of a backlog item 
 |---|---|
 | [#1](https://github.com/assali-mohamed-ali/cmptaflow/issues/1) Demo runtime | Groq returned HTTP 403 for both the approved synthetic smoke request and the read-only model lookup. A successful live request remains pending provider access. |
 | [#8](https://github.com/assali-mohamed-ali/cmptaflow/issues/8) Model dispatch | Verify the approved workflow against live Groq transport. Cloud approval, one-shot dispatch and recovery have automated coverage with a simulated transport. |
-| [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Verify live Groq and repeat Linux acceptance with an Ollama server running natively on Linux. |
+| [#13](https://github.com/assali-mohamed-ali/cmptaflow/issues/13) Acceptance | Verify live Groq. Windows and Linux local acceptance passed with native Ollama on each platform. |
 | [#14](https://github.com/assali-mohamed-ali/cmptaflow/issues/14) Submission | The public base repository is readable anonymously. The source archive, pitch PDF and synthetic workbook are ready for submission. Jury access to the final package, a timed manual comparison for a savings claim, and portal confirmation remain submission steps. |
 
 ## Verified components
@@ -41,7 +41,7 @@ are both retained.
 
 - Expert sessions and company authorization protect each dossier and its signed-off workbook. Migration tests cover retired client, reviewer and worker credentials, explicit assignment, and unchanged authenticated ciphertext.
 - The existing LangGraph graph now runs three distinct missions. Windows Chromium passed the full report, invoice-only, fraud-only, missing-document and isolation scenarios with live Ollama and synthetic data. All eight document variants reached review. A real Windows restart preserved an interrupted run and continued after expert verification. Node and Chromium belong to the acceptance tooling.
-- Windows PowerShell setup, startup, readiness, shutdown and restart complement the Linux scripts. Ubuntu 24.04 passed real OCR and Linux lifecycle checks, and ran a structured inference probe against the pinned Windows-hosted model over an isolated loopback relay. Readiness reports database, OCR, model digest, agent and optional cloud configuration separately.
+- Windows PowerShell setup, startup, readiness, shutdown and restart complement the Linux scripts. Ubuntu 24.04 passed 81 tests with real OCR, complete Bash lifecycle checks, a structured model probe and the Chromium rehearsal against native Ollama on the GPU. Windows also passed 81 tests with real OCR. Readiness reports database, OCR, model digest, agent and optional cloud configuration separately.
 - See the architecture matrix for scenario-level evidence and open checks.
 
 ## T11 adapter verification

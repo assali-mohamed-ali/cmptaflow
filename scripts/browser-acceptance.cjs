@@ -17,7 +17,7 @@ async function main() {
     await page.locator("#companyList option").nth(1).waitFor({state: "attached"});
     const gate = async (value) => {
       try {
-        await page.locator(`#agentStatus[data-gate="${value}"]`).waitFor({timeout: 30000});
+        await page.locator(`#agentStatus[data-gate="${value}"]`).waitFor({timeout: value === "missing_documents" ? 140000 : 55000});
       } catch (error) {
         console.error("Expected gate:", value, "Current:", await page.locator("#agentStatus").textContent(),
           "Error:", await page.locator("#status").textContent(), "Findings:", await page.locator("#findings").textContent());

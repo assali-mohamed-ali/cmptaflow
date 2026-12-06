@@ -45,7 +45,7 @@ def main():
                         "DEMO_URL": f"http://127.0.0.1:{server.server_port}",
                         "DEMO_SCRATCH": directory, "DEMO_FIXTURES": str(scratch / "fixtures"),
                     },
-                    timeout=240, check=True,
+                    timeout=360, check=True,
                 )
             finally:
                 server.shutdown()

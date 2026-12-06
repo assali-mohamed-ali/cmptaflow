@@ -105,7 +105,7 @@ def choose_action(context, allowed):
     schema["properties"]["action"]["enum"] = list(allowed)
     model = ChatOllama(
         base_url="http://127.0.0.1:11434", model=settings["model"], temperature=0,
-        num_predict=100, client_kwargs={"timeout": 25, "trust_env": False},
+        num_predict=100, client_kwargs={"timeout": settings["timeout_seconds"], "trust_env": False},
     ).with_structured_output(schema, method="json_schema")
     try:
         with tracing_context(enabled=False):
