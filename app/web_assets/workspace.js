@@ -298,9 +298,13 @@ async function api(path, method = "GET", payload, headers = {}, signal) {
     options.body = JSON.stringify(payload);
   }
   const result = await fetch(path, options);
-  const body = await result.json();
+  const text = await result.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch { body = null; }
   if (!result.ok) {
-    const error = new Error(body.error || "La demande a échoué.");
+    const error = new Error(body?.error || (result.status >= 500
+      ? "Le serveur local est momentanément indisponible. Réessayez dans un instant."
+      : "La demande a échoué."));
     error.status = result.status;
     throw error;
   }
@@ -1969,7 +1973,12 @@ for (const [id, action] of [["approveWorkbook", "approve"], ["releaseWorkbook", 
 }
 byId("downloadWorkbook").addEventListener("click", run(async () => {
   const result = await fetch(casePath() + "/workbook/download", {headers: {Authorization: "Bearer " + token}});
-  if (!result.ok) throw new Error((await result.json()).error);
+  if (!result.ok) {
+    const text = await result.text();
+    let message = "Le téléchargement a échoué.";
+    try { message = JSON.parse(text).error || message; } catch { /* keep default message */ }
+    throw new Error(message);
+  }
   const url = URL.createObjectURL(await result.blob());
   const link = document.createElement("a");
   link.href = url;
