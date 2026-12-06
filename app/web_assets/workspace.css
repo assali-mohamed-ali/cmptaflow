@@ -665,3 +665,27 @@ body.simple-mode #intake #dossierFilters.expanded label {display:grid;}
 body.simple-mode #intake .compact-select {display:none;}
 @media(max-width:950px){body.simple-mode #hv2Workspace{padding:20px;}body.simple-mode #reportMetrics{grid-template-columns:repeat(2,minmax(0,1fr));}body.simple-mode #reportMetrics .metric:nth-child(2){border-right:0;}}
 @media(max-width:560px){body.simple-mode #hv2Workspace{padding:14px;}body.simple-mode #fraudPanel .finding{padding:12px;}body.simple-mode #findings form button{flex-basis:100%;}body.simple-mode .validation-footer>button,body.simple-mode #approvePrivacy,body.simple-mode #approveAnalysis>button,body.simple-mode #simpleApproveFinal{width:100%;}body.simple-mode .mission-row{grid-template-columns:minmax(0,1fr) auto;gap:8px;}body.simple-mode .mission-state{grid-column:1;}body.simple-mode .mission-row button{grid-column:2;grid-row:1 / span 2;}body.simple-mode .mission-section-heading h2{font-size:1.4rem;}body.simple-mode .hv2-progress span{font-size:.72rem;}}
+
+/* Second pass: avoid repeated headings, whitespace and full-width technical metadata. */
+body.simple-mode.hv2-mode .surface,body.simple-mode.report-mode .surface {gap:22px;}
+body.simple-mode #hv2Workspace .mission-section-heading p.muted {font-size:.9rem;margin-bottom:6px;}
+body.simple-mode #hv2Workspace .hv2-progress {margin:0 0 12px;padding-bottom:6px;border-bottom:0;}
+body.simple-mode #hv2Workspace .hv2-progress span {padding:6px 2px;}
+body.simple-mode #fraudMetrics {padding:4px 0;margin:8px 0;}
+body.simple-mode #fraudMetrics .metric {padding:6px 9px;}
+body.simple-mode #historyStatus {margin-bottom:9px;}
+body.simple-mode #fraudPanel .fraud-filters {grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px;}
+body.simple-mode #fraudPanel .fraud-filters select {min-height:35px;padding:5px 9px;font-size:.82rem;}
+body.simple-mode #fraudPanel .finding {padding:12px 14px;}
+body.simple-mode #fraudPanel .finding p {margin-bottom:7px;}
+body.simple-mode #fraudPanel .finding details {margin:4px 0;}
+body.simple-mode .validation-footer {margin-top:12px;padding-top:10px;}
+body.simple-mode #privacyPanel dl>div,body.simple-mode #analysisSummary>div,body.simple-mode #reportSecondary>div {display:grid;grid-template-columns:minmax(0, .8fr) minmax(0,1.2fr);gap:12px;align-items:start;padding:7px 0;}
+body.simple-mode #privacyPanel dd,body.simple-mode #analysisSummary dd,body.simple-mode #reportSecondary dd {margin:0;overflow-wrap:anywhere;}
+body.simple-mode #privacyPanel #privacyStatus:empty {display:none;}
+body.simple-mode #privacyPanel dl,body.simple-mode #analysisSummary {margin:10px 0;}
+body.simple-mode #analysisPanel .restore-explanation {margin:10px 0 6px;}
+body.simple-mode #approveAnalysis>details {margin:8px 0;}
+body.simple-mode #reportSecondary {margin:0;}
+@media(min-width:1101px){body.simple-mode.hv2-mode .surface,body.simple-mode.report-mode .surface{grid-template-columns:minmax(0,1fr) 260px;}}
+@media(max-width:560px){body.simple-mode #privacyPanel dl>div,body.simple-mode #analysisSummary>div,body.simple-mode #reportSecondary>div{grid-template-columns:minmax(0,1fr);gap:3px;}body.simple-mode #fraudPanel .fraud-filters{grid-template-columns:1fr 1fr;}body.simple-mode .report-footer{align-items:stretch;}body.simple-mode .report-footer #workbookDecision{flex:1 1 100%;}}

@@ -106,7 +106,7 @@ async function refreshLive() {
       const tool = agent ? (e.subject || "").split("/").at(-1) : "";
       const label = agent ? (liveToolNames[tool] || tool.replaceAll("_", " ") || "Assistant") : operationLabel(e.event);
       const status = {selected:"Décision · outil retenu",started:"En cours",completed:"Terminé",waiting:"Attente de l’expert",rejected:"Échec"}[state] || state;
-      const stamp = new Date(e.at).toLocaleTimeString("fr-TN");
+      const stamp = new Date(e.at).toLocaleTimeString("fr-TN", {hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
       const key = agent && e.subject ? e.subject : String(e.sequence);
       let group = liveGroups.get(key);
       if (!group) {
@@ -380,7 +380,7 @@ function updateMissionPresentation() {
   byId("hv2Subtitle").textContent = phase === "findings"
     ? "Examinez les écarts et indiquez les décisions à retenir."
     : phase === "privacy" ? "Les anomalies sont traitées. Vérifiez les données préparées."
-    : "Les données sont protégées. Autorisez l’analyse pour préparer le rapport.";
+    : state === "analysis_sending" ? "Analyse en cours. Aucune nouvelle autorisation n’est requise." : state === "analysis_validated" ? "Les contrôles comptables sont terminés." : "Les données sont protégées. Autorisez l’analyse pour préparer le rapport.";
   for (const step of byId("hv2Progress").children) step.dataset.current = String(step.dataset.phase === phase);
   byId("fraudPanel").hidden = hv2.hidden || phase !== "findings";
   byId("privacyPanel").hidden = hv2.hidden || phase !== "privacy";
@@ -422,6 +422,7 @@ function renderCases() {
     const list = element("div", null, "mission-list");
     for (const item of page) {
       const row = element("article", null, "mission-row");
+      row.dataset.caseId = item.id;
       const identity = element("div", null, "mission-identity");
       identity.append(element("strong", item.company_name), element("small", item.period + " · " + item.mission));
       const state = element("div", null, "mission-state");
@@ -773,7 +774,7 @@ async function openCase(id) {
   byId("auditPage").hidden = false;
   if (fraudView) showFraud(fraudView);
   if (privacyView) {
-    byId("privacyStatus").textContent = "Les noms et coordonnées restent dans l’espace local.";
+    byId("privacyStatus").textContent = simpleMode ? "" : "Les noms et coordonnées restent dans l’espace local.";
     renderPrivacy(item, privacyView);
     byId("approvePrivacy").hidden = false;
     byId("privacyPanel").hidden = false;
@@ -1401,7 +1402,7 @@ function showAnalysis() {
   byId("analysisEnvelope").hidden = !analysisReview;
   byId("analysisEnvelope").open = state === "analysis_review" && (!simpleMode || analysisReview?.mode === "cloud");
   byId("analysisStatus").textContent = analysisReview
-    ? `${stageLabel(state)} · tentative ${analysisReview.attempt} · ${analysisReview.model} · ${analysisReview.destination}`
+    ? simpleMode ? stageLabel(state) : `${stageLabel(state)} · tentative ${analysisReview.attempt} · ${analysisReview.model} · ${analysisReview.destination}`
     : "Choisir où effectuer l’analyse.";
   entries("analysisSummary", analysisReview ? [
     ["Mode", analysisReview.mode === "cloud" ? "Externe · Groq" : "Local · aucune transmission externe"],

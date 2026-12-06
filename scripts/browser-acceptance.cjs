@@ -154,6 +154,28 @@ async function main() {
     await page.locator('.finding[data-rule="vat"]').first().waitFor();
     assert.equal(await page.locator('.finding[data-rule="vat"]').first().locator('option[value="dismiss"]').count(), 0);
     await shot("09-fraud-overview");
+    // Inspect the same persisted dossier in simple mode at each real backend gate.
+    const compact = await browser.newPage({viewport:{width:1440,height:900}});
+    const compactCaseId = await page.locator("#caseList").inputValue();
+    const compactPhase = async (panel, name) => {
+      await compact.goto(process.env.DEMO_URL);
+      await compact.locator("#composer").waitFor();
+      await compact.locator("#missionHistory").click();
+      await compact.locator(`[data-case-id="${compactCaseId}"] button`).click();
+      await compact.locator(panel).waitFor();
+      if (panel !== "#workbookPanel") {
+        assert.equal(await compact.locator("#hv2Workspace").isVisible(), true);
+        assert.equal(await compact.locator("#hv2Content>section:not([hidden])").count(), 1);
+        assert.equal(await compact.locator(panel).evaluate(e=>e.closest("#hv2Workspace") !== null), true);
+      }
+      for (const [width,height] of [[1440,900],[1024,768],[390,844]]) {
+        await compact.setViewportSize({width,height});
+        assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " overflows");
+        if (screenshots) await compact.screenshot({path:path.join(screenshots,name+"-"+width+".png"),animations:"disabled",fullPage:true});
+      }
+      await compact.setViewportSize({width:1440,height:900});
+    };
+    await compactPhase("#fraudPanel","21-simple-fraud");
     const comparison = page.locator('.finding[data-rule="duplicate"] details').last();
     await comparison.locator("summary").click();
     await comparison.locator("tbody tr").nth(1).waitFor();
@@ -161,9 +183,14 @@ async function main() {
     await dispose();
     await gate("privacy_approval");
     await shot("11-privacy");
+    await compactPhase("#privacyPanel","22-simple-privacy");
+    assert.equal(await compact.locator("#fraudPanel").isVisible(), false);
     await page.locator("#approvePrivacy").click();
     await gate("model_and_restoration_approval");
     await shot("12-analysis-authorization");
+    await compactPhase("#analysisPanel","23-simple-analysis");
+    assert.equal(await compact.locator("#privacyPanel").isVisible(), false);
+    assert.equal(await compact.locator("#approveAnalysis [name=restore]:checked").count(), 5);
     await page.locator("#approveAnalysis summary").click();
     await page.locator("[name=restore][value=reference]").check();
     await page.locator("#approveAnalysis button").click();
@@ -174,6 +201,12 @@ async function main() {
     await shot("13-analysis-results");
     await nav("reports");
     await shot("14-accounting-report");
+    await compactPhase("#workbookPanel","24-simple-report");
+    assert.equal(await compact.locator("#hv2Workspace").isVisible(), false);
+    assert.equal(await compact.locator("#reportMetrics .metric").count(), 4);
+    assert.equal(await compact.getByRole("tab").count(), 7);
+    assert.equal(await compact.locator("#simpleApproveFinal").isVisible(), true);
+    await compact.close();
     assert.equal(await page.getByRole("tab").count(), 7);
     await page.getByRole("tab", {name: "Tableau de bord"}).focus();
     await page.keyboard.press("ArrowRight");
