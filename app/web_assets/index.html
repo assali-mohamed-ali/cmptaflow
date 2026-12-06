@@ -164,8 +164,6 @@
         </form>
         <div class="actions">
           <button id="finishReview" class="quiet" type="button" hidden>Terminer la vérification</button>
-          <button id="validateSelected" class="quiet" type="button" hidden>Valider la sélection</button>
-          <button id="selectAllInvoices" class="quiet" type="button" hidden>Tout sélectionner</button>
           <button id="startScreening" class="quiet" type="button" hidden>Lancer le contrôle des anomalies</button>
         </div>
       </details>
@@ -193,6 +191,10 @@
         <div class="filters"><label>Rechercher une facture <input id="documentSearch" type="search" placeholder="Référence, fichier ou fournisseur"></label>
           <label>Vérification <select id="documentStatus"><option value="">Toutes</option><option value="pending">À vérifier</option><option value="verified">Vérifiées</option></select></label></div>
         <div id="invoices"></div><div id="invoicesPages" class="actions paginator"></div>
+        <div class="actions">
+          <button id="validateSelected" class="quiet" type="button" hidden>Valider la sélection</button>
+          <button id="selectAllInvoices" class="quiet" type="button" hidden>Tout sélectionner</button>
+        </div>
       </details>
     </section>
     <section id="auditPage" data-view="audit" hidden>
