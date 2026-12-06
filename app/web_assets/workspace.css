@@ -762,3 +762,7 @@ body.simple-mode #fraudPanel .flagged-invoice .finding{border:0;border-top:1px s
 .manual-line legend{font-size:.8rem;}
 @media(max-width:950px){.manual-grid{grid-template-columns:1fr;}.manual-preview{position:static;max-height:60vh;}}
 @media(max-width:420px){.manual-fields{grid-template-columns:1fr;}}
+
+.intake-secondary{margin-top:8px;font-size:.8rem;color:#586d61;}
+.intake-secondary summary{cursor:pointer;}
+.intake-secondary .extraction-actions{margin-top:8px;}

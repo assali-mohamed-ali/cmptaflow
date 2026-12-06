@@ -1057,7 +1057,9 @@ function renderExtractionSummary() {
     if(file.status==="excluded") article.append(element("p",file.decision_reason?"Exclu par l’expert : "+file.decision_reason:"Exclu par l’expert","muted"));
     const actions=element("div",null,"extraction-actions");
     const path="/api/cases/"+item.id+"/intake/"+file.id;
-    if(file.has_source) actions.append(control("Pièce originale",async()=>{
+    const visual=file.has_source && (["jpeg","png","pdf","image"].includes(file.format)||/\.(jpe?g|png|pdf)$/i.test(file.filename));
+    const secondary=editable&&file.status!=="excluded"&&visual ? element("div",null,"extraction-actions") : actions;
+    if(file.has_source) secondary.append(control("Pièce originale",async()=>{
       const result=await fetch(path+"/source",{headers:{Authorization:"Bearer "+token}});
       if(!result.ok) throw new Error("La pièce originale est indisponible.");
       const url=URL.createObjectURL(await result.blob());
@@ -1067,15 +1069,15 @@ function renderExtractionSummary() {
     if(editable && file.status!=="excluded"){
       if(file.has_source) {
         const retry=control("Réessayer",()=>resolveIntake(item,file));
-        retry.disabled=intakeBusy; actions.append(retry);
+        retry.disabled=intakeBusy; secondary.append(retry);
       }
       const replace=element("label","Remplacer","intake-replace");
       const input=document.createElement("input");input.type="file";input.accept=".pdf,.jpg,.jpeg,.png,.json,.xml,.xlsx";
       input.setAttribute("aria-label","Remplacer "+file.filename);input.disabled=intakeBusy;
       input.addEventListener("change",run(async()=>{if(input.files[0])await resolveIntake(item,file,input.files[0]);}));
-      replace.append(input);actions.append(replace);
-      if(file.has_source && (["jpeg","png","pdf","image"].includes(file.format)||/\.(jpe?g|png|pdf)$/i.test(file.filename))){
-        const manual=control("Voir et saisir manuellement",()=>openManualIntake(item,file,article));
+      replace.append(input);secondary.append(replace);
+      if(visual){
+        const manual=control("Voir et saisir manuellement",()=>openManualIntake(item,file,article),"");
         manual.disabled=intakeBusy;actions.append(manual);
       }
       const exclude=control("Exclure",async()=>{
@@ -1091,7 +1093,13 @@ function renderExtractionSummary() {
       });
       exclude.dataset.action="exclude";exclude.disabled=intakeBusy;actions.append(exclude);
     }
-    article.append(actions);issues.append(article);
+    article.append(actions);
+    if(secondary!==actions){
+      const options=element("details",null,"intake-secondary");
+      options.append(element("summary","Autres options"),secondary);
+      article.append(options);
+    }
+    issues.append(article);
   }
   const button=byId("startVerification");
   button.hidden=!editable||!remaining;
