@@ -432,6 +432,28 @@ async function main() {
     assert.equal(artifact.invoices.length,2);
     assert.ok(artifact.invoices.every(row=>row.id && row.document_id));
     if (screenshots) await simple.screenshot({path:path.join(screenshots,"19-simple-mission.png"), animations:"disabled"});
+    // Selection cannot approve an invoice by itself; each source requires explicit confirmation.
+    await simple.locator("#selectAllInvoices").click();
+    assert.equal(await simple.locator(".invoice-validate:checked").count(), 2);
+    await simple.locator("#selectAllInvoices").click();
+    assert.equal(await simple.locator(".invoice-validate:checked").count(), 0);
+    await simple.locator("#selectAllInvoices").click();
+    const approvals = [];
+    simple.on("request", request => {
+      if (request.method() === "POST" && /\/invoices\/[^/]+\/approve$/.test(request.url())) approvals.push(request.url());
+    });
+    await simple.locator("#validateSelected").click();
+    await simple.locator("#reviewPanel").waitFor();
+    assert.equal(approvals.length, 0);
+    await simple.locator("#queueHint").filter({hasText:"2 facture(s)"}).waitFor();
+    await simple.locator("#approve:enabled").click();
+    await simple.locator("#queueHint").filter({hasText:"1 facture(s)"}).waitFor({timeout:140000});
+    assert.equal(approvals.length, 1);
+    await simple.locator("#approve:enabled").click();
+    await simple.locator("#reviewPanel").waitFor({state:"hidden",timeout:140000});
+    assert.equal(approvals.length, 2);
+    assert.notEqual(approvals[0], approvals[1]);
+
     await simple.close();
     console.log("PASS: simplified workspace folder intake, consolidated artifact and real activity events");
     console.log("Acceptance timing (seconds):", JSON.stringify(timings));

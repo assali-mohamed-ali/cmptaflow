@@ -197,6 +197,11 @@
         <p id="invoiceCount" class="help"></p>
         <div class="filters"><label>Rechercher une facture <input id="documentSearch" type="search" placeholder="Référence, fichier ou fournisseur"></label>
           <label>Vérification <select id="documentStatus"><option value="">Toutes</option><option value="pending">À vérifier</option><option value="verified">Vérifiées</option></select></label></div>
+        <div id="invoiceSelection" class="invoice-selection" hidden>
+          <button id="selectAllInvoices" class="quiet" type="button">Tout sélectionner (page)</button>
+          <span id="selectionCount" role="status" class="muted">0 sélectionnée</span>
+          <button id="validateSelected" type="button" disabled>Vérifier la sélection</button>
+        </div>
         <div id="invoices"></div><div id="invoicesPages" class="actions paginator"></div>
       </details>
     </section>
@@ -214,7 +219,7 @@
     </section>
     <section id="emptyView" hidden><h2>Sélectionnez un dossier</h2><p>Ouvrez un dossier comptable pour voir ses documents, ses contrôles et son rapport.</p><button id="goDossiers" type="button">Voir mes dossiers</button></section>
     <section id="reviewPanel" data-view="verification" tabindex="-1" aria-label="Vérification documentaire" hidden>
-      <h2>Vérification documentaire</h2><p id="reviewIdentity" role="status"></p>
+      <h2>Vérification documentaire</h2><p id="reviewIdentity" role="status"></p><p id="queueHint" class="muted" role="status" hidden></p>
       <label class="split-control">Largeur de la pièce
         <input id="splitWidth" type="range" min="35" max="65" value="53"></label>
       <div class="comparison">

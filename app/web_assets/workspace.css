@@ -471,3 +471,13 @@ body.simple-mode .workbook-table td,body.simple-mode .workbook-table th {padding
 .local-boot {min-height:100vh;display:grid;place-content:center;justify-items:center;gap:12px;color:#52695a;text-align:center;padding:24px;background:#f8f9f6;}
 .local-boot p {margin:0;}
 .local-boot a {font-size:.9rem;color:#19614d;}
+
+/* Compact, accessible invoice selection; keep the six-column simple table. */
+.invoice-selection {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0;}
+.invoice-selection #selectionCount {flex:1;font-size:.8rem;}
+.invoice-selection button {font-size:.82rem;}
+.invoice-select-cell {display:flex;align-items:flex-start;gap:9px;min-width:0;}
+.invoice-select-cell input {flex:none;width:17px;height:17px;accent-color:var(--action);margin:5px 0 0;}
+.invoice-select-cell>div {min-width:0;}
+#queueHint {font-size:.83rem;}
+@media(max-width:560px){.invoice-selection {gap:6px;}.invoice-selection button {font-size:.75rem;padding:6px 8px;}.invoice-selection #selectionCount {flex:0 0 auto;}}

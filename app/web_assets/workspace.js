@@ -18,6 +18,7 @@ let currentSourcePage = 0;
 let sourcePreviewRequest;
 let invoiceRequest;
 let sourceReady = false;
+let invoiceQueue = null;
 const mobileNav = matchMedia("(max-width: 800px)");
 const simpleMode = new URLSearchParams(location.search).get("advanced") !== "1";
 document.body.classList.toggle("simple-mode", simpleMode);
@@ -243,6 +244,7 @@ function syncView() {
 }
 
 function navigate(view, focus = true) {
+  if (view !== "verification") invoiceQueue = null;
   if (view !== "verification" && invoiceRequest) invalidateReview();
   activeView = view;
   byId("workspace").classList.remove("nav-open");
@@ -664,6 +666,7 @@ async function openCase(id) {
   const previous = selectedCase;
   invalidateReview();
   selectedCase = item;
+  if (invoiceQueue && (invoiceQueue.caseId !== id || item.state !== "review")) invoiceQueue = null;
   analysisReview = analysisView;
   privacyReview = privacyView;
   workbook = workbookView;
@@ -748,6 +751,35 @@ async function refreshCases(id) {
   if (id) await openCase(id);
 }
 
+function canSelectInvoices() {
+  return selectedCase?.role === "expert_comptable" && selectedCase.state === "review";
+}
+function selectableBoxes() {
+  return Array.from(byId("invoices").querySelectorAll("input.invoice-validate:not(:disabled)"));
+}
+function updateInvoiceSelection() {
+  const boxes = selectableBoxes();
+  const checked = boxes.filter(box => box.checked).length;
+  byId("invoiceSelection").hidden = !canSelectInvoices() || !boxes.length;
+  byId("selectionCount").textContent = checked + " sélectionnée(s)";
+  byId("validateSelected").disabled = !checked;
+  byId("selectAllInvoices").textContent = boxes.length && checked === boxes.length
+    ? "Tout désélectionner (page)" : "Tout sélectionner (page)";
+}
+function invoiceSelectionControl(invoice, link) {
+  if (!canSelectInvoices() || invoice.verified) return link;
+  const wrap = element("div", null, "invoice-select-cell");
+  const box = element("input");
+  box.type = "checkbox";
+  box.className = "invoice-validate";
+  box.dataset.invoiceId = invoice.id;
+  box.dataset.revision = String(invoice.revision);
+  box.dataset.digest = invoice.digest;
+  box.setAttribute("aria-label", "Sélectionner " + (invoice.filename || invoice.reference || invoice.id));
+  box.addEventListener("change", updateInvoiceSelection);
+  wrap.append(box, link);
+  return wrap;
+}
 function renderDocuments() {
   if (!selectedCase) return;
   const query = byId("documentSearch").value.toLocaleLowerCase().trim();
@@ -758,6 +790,7 @@ function renderDocuments() {
   const invoices = pageRows("invoices", matching, renderDocuments);
   if (!invoices.length) {
     byId("invoices").replaceChildren(element("p", query || status ? "Aucune facture ne correspond." : "Les factures importées apparaîtront ici.", "muted"));
+    updateInvoiceSelection();
     return;
   }
   const review = fraudReview?.id === selectedCase.id ? fraudReview.data : null;
@@ -768,10 +801,10 @@ function renderDocuments() {
       element("small", [invoice.reference, invoice.id.slice(0,8)].filter(Boolean).join(" · ")),
       element("small", [invoice.direction === "purchase" ? "Achat" : "Vente", invoice.supplier, invoice.issued_on].filter(Boolean).join(" · "))
     );
-    return [summary, invoice.description, money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
+    return [invoiceSelectionControl(invoice, summary), invoice.description, money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
       element("span", invoice.verified ? "Vérifiée" : "À vérifier", "invoice-state")];
   })) : table(["Fichier", "ID", "Description", "Référence", "Fournisseur", "Date", "HT", "TVA", "TTC", "État", "Alertes"], invoices.map((invoice) => [
-    control(invoice.filename || (invoice.verified ? "Consulter la facture" : "Vérifier la facture"), () => openInvoice(invoice.id)),
+    invoiceSelectionControl(invoice, control(invoice.filename || (invoice.verified ? "Consulter la facture" : "Vérifier la facture"), () => openInvoice(invoice.id))),
     invoice.id.slice(0, 8), invoice.description, invoice.reference, invoice.supplier, invoice.issued_on,
     money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
     `Extraite · ${invoice.verified ? "Vérifiée" : "À vérifier"}`,
@@ -783,6 +816,7 @@ function renderDocuments() {
     row.dataset.verified = invoices[index].verified;
   }
   byId("invoices").replaceChildren(grid);
+  updateInvoiceSelection();
 }
 for (const id of ["documentSearch", "documentStatus"]) {
   byId(id).addEventListener("input", () => {
@@ -930,6 +964,7 @@ function invalidateReview() {
 }
 
 async function openInvoice(id) {
+  if (invoiceQueue && (invoiceQueue.caseId !== selectedCase?.id || invoiceQueue.ids[0] !== id)) invoiceQueue = null;
   invalidateReview();
   const generation = caseLoad;
   const dossier = selectedCase.id;
@@ -947,6 +982,8 @@ async function openInvoice(id) {
   byId("previousInvoice").disabled = selectedCase.invoices[0].id === id;
   byId("nextInvoice").disabled = selectedCase.invoices.at(-1).id === id;
   byId("reviewIdentity").textContent = (item.invoice.reference || "Facture") + " · Révision " + item.invoice.revision;
+  byId("queueHint").hidden = !invoiceQueue;
+  byId("queueHint").textContent = invoiceQueue ? "Sélection · " + invoiceQueue.ids.length + " facture(s) restante(s). Vérifiez la pièce puis confirmez cette facture." : "";
   const uncertain = review.invoice.evidence.filter(link =>
     ["missing", "uncertain"].includes(link.status) && fieldLabel(link.field));
   byId("uncertainCount").textContent = uncertain.length + " champ(s) à vérifier";
@@ -1635,7 +1672,19 @@ byId("approve").addEventListener("click", run(async () => {
   await api(invoicePath(review.invoice.id) + "/approve", "POST", {
     expected_version: review.case_version, revision: review.invoice.revision, digest: review.digest,
   });
-  if (review !== active || !await openCase(selectedCase.id)) return;
+  if (review !== active) return;
+  const dossier = selectedCase.id;
+  const queue = invoiceQueue;
+  if (queue?.caseId === dossier && queue.ids[0] === active.invoice.id) queue.ids.shift();
+  if (!await openCase(dossier)) return;
+  if (invoiceQueue === queue && queue && selectedCase?.id === dossier && selectedCase.state === "review") {
+    queue.ids = queue.ids.filter(id => selectedCase.invoices.some(invoice => invoice.id === id && !invoice.verified));
+    if (queue.ids.length) {
+      await openInvoice(queue.ids[0]);
+      return;
+    }
+  }
+  invoiceQueue = null;
   await coordinate({automatic: true});
   if (activeView === "verification") navigate(workflowView(selectedCase.state));
 }));
@@ -1649,6 +1698,27 @@ byId("suggestCorrection").addEventListener("click", run(async () => {
   byId("candidate").textContent = result.candidate
     ? `${fieldLabel(field)} · Proposition Ollama locale : ${result.candidate.value} · Preuve ${result.candidate.evidence_id} · Vérifiez la pièce avant d’enregistrer.`
     : "Le modèle local n’a confirmé aucune valeur à partir de cette pièce.";
+}));
+byId("selectAllInvoices").addEventListener("click", () => {
+  const boxes = selectableBoxes();
+  const select = !boxes.every(box => box.checked);
+  for (const box of boxes) box.checked = select;
+  updateInvoiceSelection();
+});
+byId("validateSelected").addEventListener("click", run(async () => {
+  if (!canSelectInvoices()) return;
+  const selected = selectableBoxes().filter(box => box.checked);
+  const ids = selected.map(box => selectedCase.invoices.find(invoice =>
+    invoice.id === box.dataset.invoiceId && String(invoice.revision) === box.dataset.revision
+      && invoice.digest === box.dataset.digest && !invoice.verified)?.id).filter(Boolean);
+  if (!ids.length || ids.length !== selected.length) {
+    renderDocuments();
+    throw new Error("La sélection a changé. Vérifiez de nouveau les factures.");
+  }
+  // Selection only establishes the review order. No approval is sent until
+  // the expert confirms a source-bound invoice in the existing review view.
+  invoiceQueue = {caseId: selectedCase.id, ids};
+  await openInvoice(ids[0]);
 }));
 byId("finishReview").addEventListener("click", run(async () => {
   await api(casePath() + "/verify", "POST", {expected_version: selectedCase.version});
