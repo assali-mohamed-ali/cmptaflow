@@ -72,7 +72,7 @@
           </div>
         </section>
         <section id="intake" data-view="dossiers">
-          <h1>Dossiers comptables</h1>
+          <h1><span class="simple-only">Mes missions</span><span class="advanced-only">Dossiers comptables</span></h1><p class="simple-only muted">Retrouvez vos analyses et reprenez les validations en attente.</p>
           <button id="filterToggle" class="quiet" aria-controls="dossierFilters" aria-expanded="false">Filtres et tri</button>
           <div class="filters" id="dossierFilters">
             <label>Recherche <input id="caseSearch" type="search" placeholder="Société, période ou statut"></label>
@@ -278,27 +278,39 @@
         </div>
       </footer>
     </section>
+    <section id="missionProcessing" class="simple-only" data-view="processing" hidden>
+      <div class="processing-mark" aria-hidden="true">CF</div>
+      <h2 id="processingTitle">Traitement de la mission</h2>
+      <p id="processingDetail" role="status"></p>
+      <button id="resumeMission" type="button" hidden>Reprendre le traitement</button>
+      <button id="processingDocuments" class="quiet" type="button">Consulter les factures</button>
+    </section>
+    <section id="hv2Workspace" class="simple-only" data-view="fraud" hidden>
+      <header class="mission-section-heading"><div><p class="step-eyebrow">Validation 2 sur 3</p><h2>Contrôle des anomalies</h2><p id="hv2Subtitle" class="muted"></p></div><button id="hv2Documents" class="quiet" type="button">Voir les factures</button></header>
+      <div id="hv2Progress" class="hv2-progress" aria-label="Préparation du rapport"><span data-phase="findings">Anomalies</span><span data-phase="privacy">Protection</span><span data-phase="analysis">Autorisation</span></div>
+      <p id="hv2Running" class="processing-note" role="status" hidden>Traitement en cours. Suivez les opérations de l’agent.</p>
+      <div id="hv2Content"></div>
+    </section>
     <section id="fraudPanel" data-view="fraud" tabindex="-1" hidden>
-      <h2>Examiner les anomalies</h2><p class="simple-only muted">Consultez les éléments signalés avant de décider quelles factures retenir.</p><button id="fraudArtifact" class="quiet simple-only" type="button">Consulter le rapport commun</button><details id="fraudDetails" class="simple-only" hidden><summary>Rapport consolidé · anomalies</summary><pre id="fraudContent" tabindex="0"></pre><button id="exportFraud" class="quiet" type="button">Télécharger le JSON</button></details>
+      <h2 class="advanced-only">Examiner les anomalies</h2><button id="fraudArtifact" class="quiet simple-only" type="button">Consulter le rapport commun</button><details id="fraudDetails" class="simple-only" hidden><summary>Rapport consolidé · anomalies</summary><pre id="fraudContent" tabindex="0"></pre><button id="exportFraud" class="quiet" type="button">Télécharger le JSON</button></details>
       <div id="fraudMetrics" class="metrics"></div>
       <p id="historyStatus"></p>
-      <div class="filters"><label>Règle <select id="fraudRule"></select></label>
+      <div class="filters fraud-filters"><label>Règle <select id="fraudRule"></select></label>
         <label>Décision <select id="fraudStatus"><option value="">Toutes</option><option value="pending">À traiter</option><option value="resolved">Traitées</option></select></label></div>
       <div id="findings"></div>
-      <button id="finishFraud" type="button">Terminer le contrôle</button>
-      <button id="preparePrivacy" type="button" hidden>Préparer les données protégées</button>
+      <div class="validation-footer"><p id="fraudNextHint" class="simple-only muted"></p><button id="finishFraud" type="button">Terminer le contrôle</button>
+      <button id="preparePrivacy" type="button" hidden>Préparer les données protégées</button></div>
     </section>
     <section id="privacyPanel" data-view="privacy" tabindex="-1" hidden>
-      <h2>Confidentialité</h2><p class="simple-only muted">Validation 2 · Confirmez les données protégées. Aucune pièce originale n’est envoyée à un fournisseur distant.</p>
+      <h2>Confirmer les données protégées</h2><p class="simple-only muted">Les pièces originales et les coordonnées bancaires ne sont pas transmises au modèle.</p>
       <p id="privacyStatus"></p>
-      <div class="columns"><div><h3>Factures du dossier</h3><div id="privateSummary"></div></div>
-        <div><h3>Données préparées</h3><dl id="protectedSummary"></dl></div></div>
+      <div class="privacy-layout"><div><h3>Données préparées</h3><dl id="protectedSummary"></dl></div><details><summary>Factures du dossier</summary><div id="privateSummary"></div></details></div>
       <p>Vérifiez les montants et références pseudonymisées qui serviront à l’analyse.</p>
       <details><summary>Voir toutes les données préparées</summary><pre id="privacyBody" tabindex="0"></pre></details>
       <button id="approvePrivacy" type="button">Approuver ces données protégées</button>
     </section>
     <section id="analysisPanel" data-view="analysis" tabindex="-1" hidden>
-      <h2>Analyse par modèle</h2><p class="simple-only muted">Validation 2 · Autorisez la requête exacte et la restauration locale des identifiants.</p>
+      <h2>Autoriser l’analyse</h2><p class="simple-only muted">Vérifiez la destination et les données qui serviront à préparer le classeur.</p>
       <p id="analysisStatus"></p><dl id="analysisSummary"></dl>
       <form id="prepareAnalysis">
         <label>Mode <select name="mode"><option value="local">Ollama local</option><option value="cloud">Groq distant</option></select></label>
@@ -308,7 +320,7 @@
         <p id="analysisDigest" class="muted"></p><pre id="analysisBody" tabindex="0"></pre>
       </details>
       <form id="approveAnalysis" hidden>
-        <details><summary>Choisir les identifiants à réafficher dans Excel (facultatif)</summary><fieldset>
+        <p class="simple-only restore-explanation">Les références, noms et identifiants fiscaux sélectionnés seront rétablis dans Excel, uniquement en local. Les coordonnées bancaires restent exclues.</p><details><summary>Identifiants à réafficher dans Excel</summary><fieldset>
           <legend>Champs à restaurer localement dans le classeur</legend>
           <label><input type="checkbox" name="restore" value="reference"> Référence de facture</label>
           <label><input type="checkbox" name="restore" value="supplier_name"> Nom du fournisseur</label>
@@ -326,12 +338,12 @@
       <h1>Rapports comptables</h1><div id="reportDirectoryList"></div>
     </section>
     <section id="workbookPanel" data-view="reports" tabindex="-1" hidden>
-      <h2>Votre rapport comptable</h2><p class="simple-only muted">Consultez les résultats et le classeur avant de valider le téléchargement.</p>
-      <p id="workbookSummary"></p>
-      <details><summary>Empreinte du classeur</summary><p id="workbookDigest"></p></details>
+      <header class="mission-section-heading"><div><p class="simple-only step-eyebrow">Validation 3 sur 3</p><h2>Votre rapport comptable</h2><p id="workbookSummary"></p></div><details class="workbook-integrity"><summary>Intégrité du fichier</summary><p id="workbookDigest"></p></details></header>
+      <p class="simple-only report-caution">Les états financiers sont provisoires si les factures ne suffisent pas à établir un bilan complet.</p>
       <div id="reportMetrics" class="metrics"></div>
+      <details id="reportMore" class="simple-only report-more"><summary>Autres indicateurs comptables</summary><div id="reportSecondary"></div></details>
       <div id="workbookSheets"></div>
-      <div class="actions">
+      <div class="actions report-footer">
         <strong id="workbookDecision"></strong>
         <button id="simpleApproveFinal" class="simple-only" type="button" hidden>Valider et télécharger</button>
         <button id="approveWorkbook" type="button" hidden>Approuver le classeur</button>

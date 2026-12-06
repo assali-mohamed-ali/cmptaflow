@@ -592,3 +592,76 @@ body.simple-mode #reviewPanel #sourceVisual[data-zoom="page"] .source-image {
   body.simple-mode #reviewPanel .review-back {grid-row:1;justify-self:start;max-width:none;min-height:30px;padding:0;text-align:left;}
   body.simple-mode #reviewPanel #queueHint {margin-bottom:4px;}
 }
+
+/* One continuous human-validation workspace. Advanced mode keeps its original routes. */
+.privacy-layout {display:grid;gap:14px;}
+body.simple-mode #hv2Workspace {padding:24px;}
+body.simple-mode .mission-section-heading {display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;}
+body.simple-mode .mission-section-heading h2 {font-size:1.65rem;letter-spacing:-.04em;margin:0 0 6px;}
+body.simple-mode .step-eyebrow {font-size:.73rem;color:#52695a;font-weight:650;letter-spacing:.07em;text-transform:uppercase;margin:0 0 7px;}
+body.simple-mode .mission-section-heading .quiet {border:0;background:transparent;font-size:.82rem;}
+body.simple-mode .hv2-progress {display:flex;gap:5px;border-bottom:1px solid #dce5db;padding:0 0 12px;margin:4px 0 20px;}
+body.simple-mode .hv2-progress span {flex:1;min-width:0;font-size:.8rem;color:#617369;border-bottom:2px solid #e1e7e1;padding:6px 4px;}
+body.simple-mode .hv2-progress span[data-current=true] {border-color:#19614d;color:#19614d;font-weight:650;}
+body.simple-mode #hv2Content>section {border:0;background:transparent;padding:0;margin:0;box-shadow:none;min-width:0;}
+body.simple-mode #hv2Content h2 {font-size:1.25rem;margin:0 0 8px;}
+body.simple-mode #hv2Content h3 {font-size:1rem;}
+body.simple-mode #fraudMetrics {grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0;}
+body.simple-mode #historyStatus {font-size:.8rem;color:#52695a;}
+body.simple-mode .fraud-filters {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;}
+body.simple-mode #findings {display:grid;gap:10px;}
+body.simple-mode #fraudPanel .finding {padding:16px;border:1px solid #dce5db;border-radius:10px;margin:0;min-width:0;}
+body.simple-mode #fraudPanel .finding[data-risk=high]:not([data-resolved=true]) {border-left:3px solid #b88b32;}
+body.simple-mode #fraudPanel .finding h3 {margin:0 0 5px;font-size:1rem;}
+body.simple-mode #fraudPanel .finding p {font-size:.85rem;}
+body.simple-mode .finding-context {color:#52695a;font-size:.78rem;}
+body.simple-mode #fraudPanel .finding details {font-size:.8rem;margin:6px 0;}
+body.simple-mode #findings form {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0;padding-top:10px;border-top:1px solid #e5ebe3;}
+body.simple-mode #findings form select {flex:1 1 145px;min-width:0;}
+body.simple-mode #findings form input {flex:2 1 185px;min-width:0;}
+body.simple-mode #findings form button {flex:0 0 auto;}
+body.simple-mode #findings form input,body.simple-mode #findings form select,body.simple-mode #findings form button {font-size:.82rem;min-height:38px;}
+body.simple-mode .fraud-empty {padding:20px 12px;background:#f4f7f3;border-radius:8px;color:#405c4e;font-size:.9rem;}
+body.simple-mode .validation-footer {border-top:1px solid #dce5db;margin-top:18px;padding-top:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+body.simple-mode .validation-footer p {flex:1 1 180px;font-size:.8rem;margin:0;}
+body.simple-mode #privacyPanel .privacy-layout {gap:12px;margin:12px 0;}
+body.simple-mode #privacyPanel dl,body.simple-mode #analysisSummary {border:1px solid #dce5db;border-radius:10px;padding:10px 14px;font-size:.85rem;}
+body.simple-mode #privacyPanel dl>div,body.simple-mode #analysisSummary>div {padding:9px 0;border-bottom:1px solid #e8ede5;}
+body.simple-mode #privacyPanel dl>div:last-child,body.simple-mode #analysisSummary>div:last-child {border-bottom:0;}
+body.simple-mode #privacyPanel>details,body.simple-mode #analysisEnvelope,body.simple-mode #approveAnalysis>details {font-size:.83rem;margin:14px 0;}
+body.simple-mode #privacyBody,body.simple-mode #analysisBody {max-height:250px;overflow:auto;}
+body.simple-mode #approvePrivacy,body.simple-mode #approveAnalysis>button {margin-top:12px;}
+body.simple-mode .restore-explanation {padding:12px;background:#f3f7f2;border-radius:8px;color:#405c4e;font-size:.85rem;}
+body.simple-mode #approveAnalysis fieldset {border:0;padding:6px 0;}
+body.simple-mode #approveAnalysis fieldset label {font-size:.82rem;display:flex;align-items:center;gap:8px;}
+body.simple-mode .processing-note {font-size:.8rem;background:#edf4ee;color:#405c4e;padding:10px;border-radius:7px;}
+body.simple-mode #missionProcessing {text-align:center;padding:48px 24px;min-height:260px;}
+body.simple-mode .processing-mark {width:48px;height:48px;background:#153f36;color:white;border-radius:12px;display:grid;place-items:center;margin:0 auto 18px;font-weight:700;}
+body.simple-mode #missionProcessing button {margin:6px;}
+body.simple-mode #reportMetrics {grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid #dce5db;border-radius:12px;padding:6px;margin:16px 0 8px;}
+body.simple-mode #reportMetrics .metric {padding:12px 9px;border-right:1px solid #e3e9e1;}
+body.simple-mode #reportMetrics .metric:last-child {border-right:0;}
+body.simple-mode #reportMetrics .metric:first-child b {color:#19614d;}
+body.simple-mode #reportMetrics .metric b {font-size:1.12rem;}
+body.simple-mode .report-caution {font-size:.82rem;background:#f6f3e9;color:#655329;padding:10px 12px;border-radius:8px;}
+body.simple-mode .workbook-integrity {font-size:.77rem;max-width:100%;overflow-wrap:anywhere;}
+body.simple-mode .report-more {font-size:.82rem;margin:10px 0;}
+body.simple-mode #reportSecondary {font-size:.82rem;padding:8px;}
+body.simple-mode #workbookSheets {min-width:0;margin:16px 0;}
+body.simple-mode #workbookPanel .sheet-tabs {padding:3px 0;border-bottom:1px solid #dce5db;}
+body.simple-mode #workbookPanel .sheet-tabs button {border:0;border-radius:0;background:transparent;min-height:38px;padding:7px 9px;}
+body.simple-mode #workbookPanel .sheet-tabs button[aria-selected=true] {border-bottom:2px solid #19614d;color:#19614d;font-weight:650;}
+body.simple-mode .report-footer {display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #dce5db;padding-top:16px;}
+body.simple-mode #workbookDecision {font-size:.8rem;font-weight:500;color:#52695a;}
+body.simple-mode #intake .mission-list {display:grid;gap:0;border-top:1px solid #dce5db;margin:14px 0;}
+body.simple-mode .mission-row {display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) auto;align-items:center;gap:14px;border-bottom:1px solid #dce5db;padding:16px 0;}
+body.simple-mode .mission-row small {display:block;font-size:.76rem;color:#52695a;overflow-wrap:anywhere;}
+body.simple-mode .mission-identity,.mission-state {min-width:0;overflow-wrap:anywhere;}
+body.simple-mode .mission-state {font-size:.82rem;}
+body.simple-mode .mission-row button {font-size:.8rem;}
+body.simple-mode #intake #dossierFilters {grid-template-columns:minmax(0,1fr) minmax(0,1fr);}
+body.simple-mode #intake #dossierFilters label:not(:first-child) {display:none;}
+body.simple-mode #intake #dossierFilters.expanded label {display:grid;}
+body.simple-mode #intake .compact-select {display:none;}
+@media(max-width:950px){body.simple-mode #hv2Workspace{padding:20px;}body.simple-mode #reportMetrics{grid-template-columns:repeat(2,minmax(0,1fr));}body.simple-mode #reportMetrics .metric:nth-child(2){border-right:0;}}
+@media(max-width:560px){body.simple-mode #hv2Workspace{padding:14px;}body.simple-mode #fraudPanel .finding{padding:12px;}body.simple-mode #findings form button{flex-basis:100%;}body.simple-mode .validation-footer>button,body.simple-mode #approvePrivacy,body.simple-mode #approveAnalysis>button,body.simple-mode #simpleApproveFinal{width:100%;}body.simple-mode .mission-row{grid-template-columns:minmax(0,1fr) auto;gap:8px;}body.simple-mode .mission-state{grid-column:1;}body.simple-mode .mission-row button{grid-column:2;grid-row:1 / span 2;}body.simple-mode .mission-section-heading h2{font-size:1.4rem;}body.simple-mode .hv2-progress span{font-size:.72rem;}}

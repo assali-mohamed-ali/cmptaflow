@@ -213,14 +213,17 @@ const routes = {
   audit: ["Journal d’audit", "M6 4h12v16H6zM9 8h6m-6 4h6m-6 4h4"],
   settings: ["Paramètres", "M4 6h16M4 12h16M4 18h16M9 4v4m6 2v4m-5 2v4"],
   create: ["Nouveau dossier"], verification: ["Vérification documentaire"],
-  privacy: ["Confidentialité"], analysis: ["Analyse comptable"],
+  privacy: ["Confidentialité"], analysis: ["Analyse comptable"], processing: ["Traitement de la mission"],
 };
 
 const pendingStages = new Set(["review", "fraud_review", "privacy_review", "analysis_review", "report_review", "release_review"]);
-const dossierViews = new Set(["assistant", "documents", "verification", "fraud", "privacy", "analysis", "reports", "audit"]);
+const dossierViews = new Set(["assistant", "documents", "verification", "fraud", "privacy", "analysis", "reports", "audit", "processing"]);
 const reportStates = new Set(["report_review", "release_review", "released"]);
 function syncView() {
   document.body.classList.toggle("invoice-review-mode", activeView === "verification");
+  document.body.classList.toggle("hv2-mode", simpleMode && activeView === "fraud");
+  document.body.classList.toggle("report-mode", simpleMode && activeView === "reports");
+  if (simpleMode) updateMissionPresentation();
   byId("pageName").textContent = routes[activeView][0];
   byId("topContext").textContent = dossierViews.has(activeView) && selectedCase
     ? `${selectedCase.company_name} · ${selectedCase.period}` : "";
@@ -245,6 +248,7 @@ function syncView() {
 }
 
 function navigate(view, focus = true) {
+  if (simpleMode && ["privacy", "analysis"].includes(view)) view = "fraud";
   if (view !== "verification") invoiceQueue = null;
   if (view !== "verification" && invoiceRequest) invalidateReview();
   activeView = view;
@@ -357,6 +361,8 @@ function pageRows(id, rows, rerender) {
 
 function workflowView(state) {
   if (["intake", "review"].includes(state)) return "documents";
+  if (simpleMode && state === "verified") return "processing";
+  if (simpleMode && (state === "privacy_review" || state === "privacy_approved" || state.startsWith("analysis_"))) return "fraud";
   if (["fraud_review", "fraud_complete"].includes(state)) return "fraud";
   if (state === "privacy_review") return "privacy";
   if (state === "privacy_approved" || state.startsWith("analysis_")) return "analysis";
@@ -364,6 +370,29 @@ function workflowView(state) {
   return "assistant";
 }
 
+function updateMissionPresentation() {
+  const state = selectedCase?.state;
+  const intent = selectedCase?.assessed_intent;
+  const phase = state === "privacy_review" ? "privacy" : state === "privacy_approved" || state?.startsWith("analysis_") ? "analysis" : "findings";
+  const hv2 = byId("hv2Workspace");
+  hv2.hidden = !state || !["fraud_review","fraud_complete","privacy_review","privacy_approved"].includes(state) && !state.startsWith("analysis_");
+  byId("hv2Progress").hidden = intent === "fraud_review";
+  byId("hv2Subtitle").textContent = phase === "findings"
+    ? "Examinez les écarts et indiquez les décisions à retenir."
+    : phase === "privacy" ? "Les anomalies sont traitées. Vérifiez les données préparées."
+    : "Les données sont protégées. Autorisez l’analyse pour préparer le rapport.";
+  for (const step of byId("hv2Progress").children) step.dataset.current = String(step.dataset.phase === phase);
+  byId("fraudPanel").hidden = hv2.hidden || phase !== "findings";
+  byId("privacyPanel").hidden = hv2.hidden || phase !== "privacy";
+  byId("analysisPanel").hidden = hv2.hidden || phase !== "analysis";
+  const processing = byId("missionProcessing");
+  processing.hidden = state !== "verified";
+  byId("processingTitle").textContent = intent === "invoice_review" ? "Vérification terminée" : "Préparation du contrôle";
+  byId("processingDetail").textContent = intent === "invoice_review"
+    ? "Toutes les factures requises sont vérifiées. La mission est terminée."
+    : coordinatorRun ? "L’agent poursuit le traitement." : "Les factures sont vérifiées. Reprenez le traitement si nécessaire.";
+  byId("resumeMission").hidden = state !== "verified" || intent === "invoice_review" || Boolean(coordinatorRun);
+}
 async function chooseCase(id, view) {
   if (!(await openCase(id))) return;
   byId("caseList").value = id;
@@ -389,6 +418,21 @@ function renderCases() {
     cell.append(control(item.company_name, () => chooseCase(item.id)), element("small", item.mission));
     return cell;
   };
+  if (simpleMode) {
+    const list = element("div", null, "mission-list");
+    for (const item of page) {
+      const row = element("article", null, "mission-row");
+      const identity = element("div", null, "mission-identity");
+      identity.append(element("strong", item.company_name), element("small", item.period + " · " + item.mission));
+      const state = element("div", null, "mission-state");
+      state.append(element("span", stageLabel(item.state)), element("small", item.verified_count + "/" + item.document_count + " factures vérifiées"));
+      const action = control(item.state === "released" ? "Ouvrir le rapport" : "Reprendre", () => chooseCase(item.id));
+      row.append(identity, state, action);
+      list.append(row);
+    }
+    byId("caseTable").replaceChildren(page.length ? list : element("p", "Aucune mission ne correspond.", "muted"));
+    return;
+  }
   byId("caseTable").replaceChildren(page.length ? table(
     ["Société", "Période", "Pièces", "Vérifiées", "Alertes", "État", "Dernière activité", "Rapport"],
     page.map((item) => [
@@ -583,6 +627,12 @@ async function coordinate({automatic = false} = {}) {
     if (!poll.signal.aborted) setTimeout(pollProgress, 2000);
   };
   setTimeout(pollProgress, 2000);
+  if (simpleMode) {
+    byId("hv2Running").hidden = false;
+    byId("resumeMission").disabled = true;
+    byId("processingDetail").textContent = "L’agent poursuit le traitement.";
+    byId("liveState").textContent = "Traitement en cours";
+  }
   coordinatorRun = (async () => {
     const url = "/api/cases/" + id;
     const current = await api(url);
@@ -596,6 +646,11 @@ async function coordinate({automatic = false} = {}) {
     progress.remove();
     coordinatorRun = null;
     button.disabled = false;
+    if (simpleMode) {
+      byId("hv2Running").hidden = true;
+      byId("resumeMission").disabled = false;
+      if (selectedCase?.id === id) { updateMissionPresentation(); refreshSimpleShell(); }
+    }
   }
 }
 
@@ -1186,7 +1241,9 @@ function renderFraud() {
   findings.replaceChildren();
   byId("historyStatus").textContent =
     `${report.findings.length} signalement(s) · ${report.insufficient_history.length} contrôle(s) avec historique insuffisant`;
-  metrics("fraudMetrics", [
+  metrics("fraudMetrics", simpleMode ? [
+    ["À traiter", report.findings.length - decisions.size], ["Traités", decisions.size], ["Signalements", report.findings.length],
+  ] : [
     ["Signalements", report.findings.length], ["Risque élevé", report.findings.filter((item) => item.risk === "high").length],
     ["Risque modéré", report.findings.filter((item) => item.risk === "medium").length],
     ["À traiter", report.findings.length - decisions.size], ["Factures exclues", new Set(report.findings
@@ -1194,8 +1251,8 @@ function renderFraud() {
   ]);
   const shown = report.findings.filter((item) => (!rule || item.rule === rule)
     && (!status || decisions.has(item.id) === (status === "resolved")));
-  if (!shown.length) findings.append(element("p", "Aucun signalement n’est affiché.", "muted"));
-  if (report.findings.length) findings.prepend(element("p", "Ces signalements indiquent des écarts à vérifier.", "help"));
+  if (!shown.length) findings.append(element("p", report.findings.length ? "Aucun signalement ne correspond aux filtres." : "Aucune anomalie détectée par les contrôles réalisés.", "fraud-empty"));
+  if (report.findings.length && !simpleMode) findings.prepend(element("p", "Ces signalements indiquent des écarts à vérifier.", "help"));
   for (const finding of shown) {
     const item = document.createElement("article");
     item.dataset.rule = finding.rule;
@@ -1212,7 +1269,14 @@ function renderFraud() {
     const references = document.createElement("pre");
     references.textContent = finding.evidence_ids.join("\n");
     evidence.append(label, references);
-    item.append(title, detail, evidence);
+    item.dataset.risk = finding.risk;
+    item.dataset.resolved = String(decisions.has(finding.id));
+    item.append(title, detail);
+    if (simpleMode) {
+      const related = selectedCase.invoices.find(row => row.id === finding.invoices[0][0]);
+      if (related) item.append(element("p", [related.reference || related.filename, related.supplier, money(related.totals.gross)].filter(Boolean).join(" · "), "finding-context"));
+    }
+    item.append(evidence);
     const comparison = element("details");
     comparison.append(element("summary", "Comparer les factures concernées"));
     const facts = element("div");
@@ -1263,6 +1327,13 @@ function renderFraud() {
       const form = document.createElement("form");
       const choice = document.createElement("select");
       choice.setAttribute("aria-label", "Disposition");
+      if (simpleMode) {
+        const placeholder = new Option("Choisir une décision", "");
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        choice.add(placeholder);
+        choice.required = true;
+      }
       if (!finding.blocks_posting) choice.add(new Option("Écarter le signalement", "dismiss"));
       choice.add(new Option("Exclure la facture", "exclude"));
       const reason = document.createElement("input");
@@ -1274,13 +1345,17 @@ function renderFraud() {
       button.textContent = "Enregistrer la décision";
       form.append(choice, reason, button);
       form.addEventListener("submit", run(async () => {
-        await api(casePath() + "/fraud/disposition", "POST", {
-          expected_version: report.version, finding_id: finding.id, decision: choice.value, reason: reason.value,
-        });
-        await openCase(selectedCase.id);
-        if (report.dispositions.length + 1 === report.findings.length) {
-          await coordinate({automatic: true});
-        }
+        const dossier = selectedCase.id;
+        button.disabled = true;
+        try {
+          await api(casePath() + "/fraud/disposition", "POST", {
+            expected_version: report.version, finding_id: finding.id, decision: choice.value, reason: reason.value,
+          });
+          if (selectedCase?.id !== dossier || !await openCase(dossier)) return;
+          if (!simpleMode && report.dispositions.length + 1 === report.findings.length) {
+            await coordinate({automatic: true});
+          }
+        } finally { button.disabled = false; }
       }));
       item.append(form);
     }
@@ -1288,6 +1363,13 @@ function renderFraud() {
   }
   byId("finishFraud").hidden = !pending;
   byId("finishFraud").disabled = decisions.size !== report.findings.length;
+  if (simpleMode) {
+    byId("finishFraud").textContent = selectedCase.assessed_intent === "fraud_review" ? "Valider le contrôle" : "Valider les anomalies et continuer";
+    byId("fraudNextHint").textContent = pending
+      ? decisions.size === report.findings.length ? "Les décisions sont enregistrées. Vous pouvez continuer." : "Traitez les signalements restants pour continuer."
+      : "Le contrôle des anomalies est terminé.";
+    byId("preparePrivacy").textContent = "Continuer vers l’analyse";
+  }
   byId("preparePrivacy").hidden = selectedCase.state !== "fraud_complete" || selectedCase.assessed_intent === "fraud_review";
   byId("fraudPanel").hidden = false;
 }
@@ -1317,7 +1399,7 @@ function showAnalysis() {
   const state = reportStates.has(selectedCase.state) ? "analysis_validated" : selectedCase.state;
   byId("analysisPanel").hidden = false;
   byId("analysisEnvelope").hidden = !analysisReview;
-  byId("analysisEnvelope").open = state === "analysis_review";
+  byId("analysisEnvelope").open = state === "analysis_review" && (!simpleMode || analysisReview?.mode === "cloud");
   byId("analysisStatus").textContent = analysisReview
     ? `${stageLabel(state)} · tentative ${analysisReview.attempt} · ${analysisReview.model} · ${analysisReview.destination}`
     : "Choisir où effectuer l’analyse.";
@@ -1335,6 +1417,10 @@ function showAnalysis() {
   byId("prepareAnalysis").hidden = state !== "privacy_approved" &&
     !(analysisReview?.can_retry && ["analysis_invalid", "analysis_uncertain"].includes(state));
   byId("approveAnalysis").reset();
+  if (simpleMode && state === "analysis_review") {
+    for (const choice of byId("approveAnalysis").querySelectorAll("[name=restore]")) choice.checked = true;
+    byId("approveAnalysis").querySelector("button").textContent = analysisReview?.mode === "cloud" ? "Autoriser cette requête protégée" : "Autoriser et lancer l’analyse locale";
+  }
   byId("approveAnalysis").hidden = state !== "analysis_review";
   byId("runAnalysis").hidden = state !== "analysis_approved";
   byId("runAnalysis").textContent = analysisReview?.mode === "cloud" ? "Envoyer à Groq" : "Lancer l’analyse locale";
@@ -1360,10 +1446,14 @@ function showWorkbook() {
     ["TVA nette", statements.get("TVA nette TND")], ["Résultat sur factures", overview.get("invoice_profit")],
     ["Total débité", overview.get("total_debits")], ["Total crédité", overview.get("total_credits")],
   ];
-  metrics("reportMetrics", totals.map(([label, value]) => [label, money(value)]).concat([
+  const reportValues = totals.map(([label, value]) => [label, money(value)]).concat([
     ["Factures exclues", overview.get("Factures exclues") ?? (workbookSheets[1]?.truncated ? "—" :
       workbookSheets[1]?.rows.slice(1).filter((row) => row[2] === "excluded").length ?? "—")],
-  ]));
+  ]);
+  const primaryLabels = ["Résultat sur factures", "Ventes HT", "Achats HT", "TVA nette"];
+  metrics("reportMetrics", simpleMode ? primaryLabels.map(label => reportValues.find(row => row[0] === label)) : reportValues);
+  if (simpleMode) entries("reportSecondary", reportValues.filter(row => !primaryLabels.includes(row[0])));
+  if (simpleMode) byId("workbookDecision").textContent = state === "released" ? "Classeur validé et disponible" : "Vérifiez les chiffres avant de valider le classeur.";
   const tabs = element("div", null, "sheet-tabs");
   tabs.setAttribute("role", "tablist");
   tabs.setAttribute("aria-label", "Feuilles du classeur");
@@ -2005,4 +2095,16 @@ byId("splitWidth").addEventListener("input", event => {
   byId("reviewPanel").style.setProperty("--source-width", event.target.value + "%");
 });
 
+if (simpleMode) {
+  const content = byId("hv2Content");
+  for (const id of ["fraudPanel","privacyPanel","analysisPanel"]) {
+    const panel = byId(id);
+    panel.dataset.view = "fraud";
+    content.append(panel);
+  }
+  byId("hv2Documents").addEventListener("click", () => navigate("documents"));
+  byId("processingDocuments").addEventListener("click", () => navigate("documents"));
+  byId("resumeMission").addEventListener("click", run(() => coordinate({automatic:true})));
+  byId("fraudStatus").value = "pending";
+}
 bootWorkspace();
