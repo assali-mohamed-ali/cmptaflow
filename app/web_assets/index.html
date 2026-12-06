@@ -35,6 +35,7 @@
     </aside>
     <div class="surface">
       <header class="topbar">
+        <a class="simple-only mission-brand" href="/" aria-label="ComptaFlow, accueil"><span class="mission-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M5 5h14v14H5zM8 15l3-3 2 2 3-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>ComptaFlow</a>
         <button id="toggleNav" type="button" class="quiet" aria-label="Navigation" aria-controls="sidebar" aria-expanded="true">☰</button>
         <div class="crumb"><span id="pageName">Tableau de bord</span><small id="topContext"></small></div>
         <button id="pendingLink" type="button" class="quiet" hidden></button>
@@ -75,7 +76,7 @@
         </section>
     <section id="composer" data-view="create" aria-labelledby="createHeading" hidden>
       <h2 id="createHeading" tabindex="-1">Nouvelle mission comptable</h2>
-      <p class="simple-only muted">Déposez vos dossiers d’achats et de ventes, indiquez votre demande. ComptaFlow s’occupe du reste.</p>
+      <p class="simple-only muted">Confiez vos factures à l’agent. Vous gardez le contrôle des décisions.</p>
       <details id="companyOptions">
         <summary>Ajouter une société</summary>
         <form id="companyForm">
@@ -89,17 +90,17 @@
           <label>Société <select id="companyList" name="company_id" required></select></label>
           <label>Période des factures
             <input name="period" type="month" aria-describedby="periodHelp" required>
-            <small id="periodHelp">Choisissez le mois et l’année à traiter.</small>
+            <small id="periodHelp">Mois de comptabilisation</small>
           </label>
         </div>
         <fieldset>
-          <legend>Factures à importer (facultatif)</legend>
+          <legend>Vos documents</legend>
           <div class="columns">
-            <label class="mission-folder">Factures reçues · Achats<input id="draftPurchase" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="purchaseCount" class="simple-only">Choisir le dossier Achats</small></label>
-            <label class="mission-folder">Factures émises · Ventes<input id="draftSale" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="saleCount" class="simple-only">Choisir le dossier Ventes</small></label>
+            <label class="mission-folder"><span class="folder-symbol simple-only" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.6"/></svg></span><span class="folder-title">Achats</span><span class="folder-subtitle">Factures reçues</span><input aria-label="Factures reçues · Achats" id="draftPurchase" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="purchaseCount" class="simple-only">Choisir le dossier Achats</small></label>
+            <label class="mission-folder"><span class="folder-symbol simple-only" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.6"/></svg></span><span class="folder-title">Ventes</span><span class="folder-subtitle">Factures émises</span><input aria-label="Factures émises · Ventes" id="draftSale" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg,.xlsx" multiple><small id="saleCount" class="simple-only">Choisir le dossier Ventes</small></label>
           </div>
-          <p class="help">PDF, images, JSON, XML et classeurs Excel. Vous pouvez aussi ajouter des pièces ensuite.</p>
-          <button id="fileMode" class="quiet simple-only" type="button">Choisir des fichiers plutôt que des dossiers</button>
+          <p class="help">PDF, images, JSON, XML, Excel</p>
+          <button id="fileMode" class="quiet simple-only" type="button">Importer des fichiers séparés</button>
         </fieldset>
         <div>
           <p id="taskLabel">Que voulez-vous faire ?</p>
@@ -109,9 +110,9 @@
             <button id="taskFraud" type="button" aria-pressed="false" data-task="Recherche les doublons et les changements suspects de RIB.">Chercher des anomalies</button>
           </div>
         </div>
-        <label>Instruction pour l’assistant
+        <label>Votre instruction
           <textarea name="request" rows="3" maxlength="512" aria-describedby="requestHelp" required>Analyse les factures, détecte les opérations suspectes et prépare le classeur comptable.</textarea>
-          <small id="requestHelp">L’exemple est prêt à l’emploi. Modifiez-le pour préciser votre demande.</small>
+          <small id="requestHelp">Décrivez simplement le résultat attendu.</small>
         </label>
         <details>
           <summary>Options avancées</summary>
@@ -316,10 +317,10 @@
     </section>
       </main>
       <aside class="simple-only live-panel" id="livePanel" aria-label="Activité de l’agent">
-        <div class="live-heading"><span class="live-dot" aria-hidden="true"></span><h2>Activité de l’agent</h2></div>
+        <div class="live-heading"><span class="live-dot" aria-hidden="true"></span><h2>Activité de l’agent</h2><button id="liveToggle" class="quiet" type="button" aria-expanded="true" aria-controls="liveEvents">Réduire</button></div>
         <p id="liveState" class="muted" role="status">Prêt pour une mission</p>
         <ol id="liveEvents" class="live-events" tabindex="0" aria-label="Opérations enregistrées"></ol>
-        <p class="live-note">Outils utilisés, décisions et résultats réels. Les validations restent sous votre contrôle.</p>
+        <p class="live-note">Les outils et décisions apparaîtront ici, au fil de la mission.</p>
       </aside>
     </div>
   </div>

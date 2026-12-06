@@ -24,6 +24,7 @@ document.body.classList.toggle("simple-mode", simpleMode);
 let liveCursor = 0;
 let liveBusy = false;
 let liveCase = null;
+const liveGroups = new Map();
 const liveToolNames = {
   select_parser: "Sélection de l’outil", parse_json: "Parseur JSON", parse_xml: "Parseur XML",
   extract_pdf: "Extraction PDF", extract_image: "OCR image", read_xlsx: "Lecture Excel", complete_verification: "Vérification des factures",
@@ -71,6 +72,7 @@ function refreshSimpleShell() {
   byId("extractedArtifact").hidden = !inMission || !selectedCase.invoices.length;
   if (!inMission || liveCase !== selectedCase.id) {
     byId("liveEvents").replaceChildren();
+    liveGroups.clear();
     liveCursor = 0;
     liveCase = inMission ? selectedCase.id : null;
     byId("liveState").textContent = inMission ? "Lecture des opérations…" : "Prêt pour une mission";
@@ -96,25 +98,54 @@ async function refreshLive() {
     liveCursor = events.at(-1).sequence;
     const list = byId("liveEvents");
     const nearEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 50;
-    list.append(...visible.map(e => {
+    for (const e of visible) {
       const agent = e.event.startsWith("agent.");
       const state = agent ? e.event.split(".")[1] : "completed";
       const tool = agent ? (e.subject || "").split("/").at(-1) : "";
       const label = agent ? (liveToolNames[tool] || tool.replaceAll("_", " ") || "Assistant") : operationLabel(e.event);
       const status = {selected:"Décision · outil retenu",started:"En cours",completed:"Terminé",waiting:"Attente de l’expert",rejected:"Échec"}[state] || state;
-      const line = element("li");
-      line.dataset.state = state;
-      line.append(element("strong", label), element("small", status + " · " + new Date(e.at).toLocaleTimeString("fr-TN")));
-      if (state === "selected" && toolDetails[tool]) line.append(element("small", toolDetails[tool]));
-      return line;
-    }));
-    while (list.children.length > 100) list.firstElementChild.remove();
+      const stamp = new Date(e.at).toLocaleTimeString("fr-TN");
+      const key = agent && e.subject ? e.subject : String(e.sequence);
+      let group = liveGroups.get(key);
+      if (!group) {
+        const line = element("li");
+        const title = element("strong", label);
+        const detail = element("small", "");
+        const current = element("small", "");
+        const history = element("details");
+        history.append(element("summary", "Détail des étapes"));
+        history.hidden = true;
+        line.append(title, detail, current, history);
+        group = {line, detail, current, history, count:0};
+        liveGroups.set(key, group);
+        line.dataset.key = key;
+        list.append(line);
+      }
+      group.line.dataset.state = state;
+      if (state === "selected" && toolDetails[tool]) group.detail.textContent = toolDetails[tool];
+      group.detail.hidden = !group.detail.textContent;
+      group.current.textContent = status + " · " + stamp;
+      group.history.append(element("small", status + " · " + stamp));
+      group.history.hidden = ++group.count < 2;
+    }
+    while (list.children.length > 100) {
+      liveGroups.delete(list.firstElementChild.dataset.key);
+      list.firstElementChild.remove();
+    }
     if (nearEnd) list.scrollTop = list.scrollHeight;
   } catch {
     if (liveCase === id) byId("liveState").textContent = "Activité momentanément indisponible";
   } finally { liveBusy = false; }
 }
 if (simpleMode) {
+  const panel = byId("livePanel"), toggle = byId("liveToggle");
+  function setActivityCollapsed(collapsed) {
+    panel.dataset.collapsed = String(collapsed);
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.textContent = collapsed ? "Afficher" : "Réduire";
+  }
+  setActivityCollapsed(matchMedia("(max-width: 950px)").matches);
+  toggle.addEventListener("click", () => setActivityCollapsed(panel.dataset.collapsed !== "true"));
   for (const [id, count, name] of [["draftPurchase","purchaseCount","Achats"],["draftSale","saleCount","Ventes"]]) {
     const input = byId(id);
     input.setAttribute("webkitdirectory", "");
@@ -130,7 +161,7 @@ if (simpleMode) {
     }
     byId("purchaseCount").textContent = directory ? "Choisir les fichiers d’achats" : "Choisir le dossier Achats";
     byId("saleCount").textContent = directory ? "Choisir les fichiers de ventes" : "Choisir le dossier Ventes";
-    byId("fileMode").textContent = directory ? "Choisir des dossiers complets" : "Choisir des fichiers plutôt que des dossiers";
+    byId("fileMode").textContent = directory ? "Choisir des dossiers complets" : "Importer des fichiers séparés";
   });
   setInterval(refreshLive, 1200);
 }
