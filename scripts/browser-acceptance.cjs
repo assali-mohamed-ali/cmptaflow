@@ -458,6 +458,13 @@ async function main() {
     await simple.locator("#reviewPanel").waitFor();
     assert.equal(approvals.length, 0);
     await simple.locator("#queueHint").filter({hasText:"2 facture(s)"}).waitFor();
+    assert.equal(await simple.locator("#invoiceFields .field-group").first().textContent(), "Totaux");
+    for (const [width,height] of [[1440,900],[1024,768],[390,844]]) {
+      await simple.setViewportSize({width,height});
+      assert.ok(await simple.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Invoice review overflows");
+    }
+    await simple.setViewportSize({width:1440,height:900});
+    if (screenshots) await simple.screenshot({path:path.join(screenshots,"20-simple-invoice-review.png"),animations:"disabled"});
     await simple.locator("#approve:enabled").click();
     await simple.locator("#queueHint").filter({hasText:"1 facture(s)"}).waitFor({timeout:140000});
     assert.equal(approvals.length, 1);

@@ -544,3 +544,31 @@ body.simple-mode.invoice-review-mode .live-events {max-height:58vh;}
 @media(min-width:1101px){body.simple-mode #reviewPanel .review-data{max-height:65vh;overflow:auto;padding-right:6px;}}
 @media(max-width:1100px){body.simple-mode.invoice-review-mode .surface{grid-template-columns:minmax(0,1fr);max-width:1000px;}body.simple-mode.invoice-review-mode .live-panel:not([hidden]){grid-row:2;position:static;border:1px solid #dce5db;border-radius:9px;padding:10px 14px;max-height:240px;}body.simple-mode.invoice-review-mode main{grid-row:3;}}
 @media(max-width:700px){body.simple-mode.invoice-review-mode .surface{padding:0 12px 20px;gap:12px;}body.simple-mode.invoice-review-mode .topbar{margin:0 -12px;padding:10px 12px;}body.simple-mode #reviewPanel{padding:13px;}body.simple-mode #reviewPanel .comparison{grid-template-columns:minmax(0,1fr);}body.simple-mode #reviewPanel #sourceVisual{max-height:58vh;}body.simple-mode #reviewPanel #approve{width:100%;margin:0;}body.simple-mode #reviewPanel .review-actions .quiet{flex:1;}}
+
+/* Second visual pass: see the entire original and the financial essentials first. */
+body.simple-mode #reviewPanel .review-heading {gap:10px;}
+body.simple-mode #reviewPanel .comparison {margin-top:10px;}
+body.simple-mode #reviewPanel .review-pane-heading {margin-bottom:5px;min-height:28px;}
+body.simple-mode #reviewPanel #invoiceFields dl>div {padding-block:6px;}
+body.simple-mode #reviewPanel #invoiceFields .field-group {margin-top:8px;}
+body.simple-mode #reviewPanel #sourceVisual[data-zoom="page"] .source-image img {
+  max-height:clamp(260px,calc(100dvh - 370px),650px);
+  max-width:100%;
+  width:auto;
+  height:auto;
+}
+body.simple-mode #reviewPanel #sourceVisual[data-zoom="page"] .source-image {
+  width:fit-content;
+  max-width:100%;
+}
+@media(min-width:1101px) {
+  body.simple-mode #reviewPanel #sourceVisual,body.simple-mode #reviewPanel .review-data {
+    max-height:clamp(350px,calc(100dvh - 285px),760px);
+  }
+}
+@media(max-width:700px) {
+  body.simple-mode #reviewPanel #sourceVisual[data-zoom="page"] .source-image img {max-height:54vh;}
+  body.simple-mode #reviewPanel .review-heading {align-items:start;}
+  body.simple-mode #reviewPanel .review-back {max-width:8rem;text-align:right;}
+  body.simple-mode #reviewPanel .review-footer {padding-bottom:8px;}
+}

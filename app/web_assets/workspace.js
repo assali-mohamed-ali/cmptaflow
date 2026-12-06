@@ -894,7 +894,10 @@ function renderInvoiceFields(invoice) {
   ];
   const content = document.createDocumentFragment();
   let group;
-  for (const [name, value, field] of rows) {
+  const totalsIndex = rows.findIndex(([name, , field]) => name === "Totaux" && !field);
+  const visibleRows = simpleMode && totalsIndex >= 0
+    ? [...rows.slice(totalsIndex), ...rows.slice(0, totalsIndex)] : rows;
+  for (const [name, value, field] of visibleRows) {
     if (!field) {
       group = element("dl");
       content.append(element("h4", name, "field-group"), group);
@@ -1036,7 +1039,7 @@ async function openInvoice(id) {
   pageSelect.replaceChildren(...Array.from({length: review.pages}, (_, index) => new Option("Page " + (index + 1), index + 1)));
   byId("sourceVisual").hidden = review.pages === 0;
   byId("sourceBox").hidden = true;
-  byId("sourceZoom").value = "width";
+  byId("sourceZoom").value = simpleMode ? "page" : "width";
   setZoom();
   navigate("verification");
   if (review.pages) await loadSourcePage(1);
