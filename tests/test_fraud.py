@@ -59,7 +59,9 @@ class FraudTests(unittest.TestCase):
         declared = replace(item.invoice.declared, gross=Decimal("120"), vat=Decimal("20"))
         item = replace(item, invoice=replace(item.invoice, declared=declared))
         findings = screen((item,), client_id="client", case_id="case")
-        self.assertEqual({finding.rule for finding in findings}, {Rule.VAT, Rule.ARITHMETIC})
+        self.assertEqual([finding.rule for finding in findings], [Rule.VAT])
+        independent = replace(item, invoice=replace(item.invoice, declared=replace(declared,gross=Decimal("121"))))
+        self.assertEqual({finding.rule for finding in screen((independent,),client_id="client",case_id="case")}, {Rule.VAT, Rule.ARITHMETIC})
         dismissed = tuple(Disposition(f.id, Decision.DISMISS, "reviewer", "Reviewed") for f in findings)
         with self.assertRaises(ValueError):
             posting_exclusions(findings, dismissed)

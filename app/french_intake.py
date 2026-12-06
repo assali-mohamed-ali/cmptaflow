@@ -46,13 +46,13 @@ REFERENCE = re.compile(r"\bN[°ºo]\s*([A-Z]{1,4}[-/][0-9]{2,4}(?:[-/][A-Z0-9]+)
 ISO_DATE = re.compile(r"\b(20[0-9]{2}-[0-9]{2}-[0-9]{2})\b")
 FISCAL_ID = re.compile(r"\b([0-9]{6,7}/[A-Z]/[A-Z]/[A-Z]/[0-9]{3})\b")
 IBAN = re.compile(r"\bTN[0-9]{2}(?:\s?[0-9]{4}){4,5}\s?[0-9]{0,4}\b")
-AMOUNT = re.compile(r"-?[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})*(?:[.,][0-9]{1,6})?|-?[0-9]+(?:[.,][0-9]{1,6})?")
+AMOUNT = re.compile(r"[-−]?(?:[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,][0-9]{1,6})?")
 NUMBER_CELL = re.compile(r"^[^A-Za-z]*$")
 MERGED = re.compile(
     r"^(?P<desc>.*?[^\d\s])\s+(?P<qty>-?[0-9]{1,6})\s+"
-    r"(?P<price>-?[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})*(?:[.,][0-9]{1,6})?)\s+"
+    r"(?P<price>-?(?:[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,][0-9]{1,6})?)\s+"
     r"(?P<rate>[0-9]{1,2}(?:\s*%)?)\s+"
-    r"(?P<total>-?[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})*(?:[.,][0-9]{1,6})?)"
+    r"(?P<total>-?(?:[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]+)(?:[.,][0-9]{1,6})?)"
     r"(?:\s+\S{1,3})?\s*$"
 )
 SPACES = ("\u00a0", "\u202f", "\u2009", "\u2007")
@@ -270,7 +270,15 @@ def _find_header(cells):
     norms = [normalize(text) for text, _meta in cells]
     for index, norm in enumerate(norms):
         if norm in LINE_LABELS:
-            return index, index
+            end = index
+            found = set()
+            for offset in range(index + 1, min(index + 8, len(cells))):
+                column = _header_index(norms[offset])
+                if column not in ("qty", "unit", "rate", "net") or column in found:
+                    break
+                found.add(column)
+                end = offset
+            return index, end
         if "designation" in norm and ("pu ht" in norm or "prix unitaire" in norm or "tva" in norm):
             return index, index
     for index in range(len(cells)):
@@ -317,11 +325,18 @@ def _line_payload(description, numbers, meta):
     rate = rate_value(values[rate_index][0]) if rate_index is not None else None
     rest = [value for index, value in enumerate(values) if index != rate_index]
     discount = None
+    if rate_index is None and len(rest) == 4:
+        # Numeric Excel/PDF VAT cells may omit the percent sign. Use the
+        # documented column order, not a guessed arithmetic fit.
+        quantity, unit_price, numeric_rate, net = (value[1] for value in rest)
+        if numeric_rate is not None and numeric_rate in (Decimal(0), Decimal(7), Decimal(13), Decimal(19)):
+            rate = numeric_rate
+            rest = [rest[0], rest[1], rest[3]]
     if rate_index is None and len(rest) == 5:
         discount = rest[2][1]
         rest = [rest[0], rest[1], rest[3], rest[4]]
     if len(rest) >= 3:
-        quantity, unit_price, net = _best_order([value[1] for value in rest[:3]])
+        quantity, unit_price, net = (value[1] for value in rest[:3])
     elif len(rest) == 2:
         quantity, unit_price = rest[0][1], rest[1][1]
         net = quantity * unit_price if quantity is not None and unit_price is not None else None

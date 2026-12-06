@@ -29,6 +29,7 @@ let liveBusy = false;
 let liveCase = null;
 const liveGroups = new Map();
 const liveToolNames = {
+  ocr_contrast_psm6:"OCR de secours · contraste",ocr_contrast_psm11:"OCR de secours · texte dispersé",
   select_parser: "Sélection de l’outil", parse_json: "Parseur JSON", parse_xml: "Parseur XML",
   extract_pdf: "Extraction PDF", extract_image: "OCR image", read_xlsx: "Lecture Excel", complete_verification: "Vérification des factures",
   screen_fraud: "Contrôle des anomalies", complete_fraud_review: "Décisions sur les anomalies",
@@ -63,6 +64,39 @@ function simpleStage(state) {
   if (["report_review", "release_review", "released"].includes(state)) return 3;
   return 2;
 }
+function renderLivePlan(item) {
+  const panel=byId("livePlan");
+  panel.hidden=!item;
+  if(!item)return;
+  const state=item.state;
+  const intent=item.assessed_intent;
+  const files=item.intake_files||[];
+  const failed=files.filter(file=>file.status==="failed"||file.status==="pending").length;
+  const verified=item.invoices.filter(invoice=>invoice.verified).length;
+  const post=!["intake","review"].includes(state);
+  const screened=!["intake","review","verified"].includes(state);
+  const checked=screened&&state!=="fraud_review";
+  const prepared=checked&&state!=="fraud_complete";
+  const authorized=state.startsWith("analysis_")&&!["analysis_review"].includes(state)||reportStates.has(state);
+  const validated=state==="analysis_validated"||reportStates.has(state);
+  const title={invoice_review:"Vérification des factures",fraud_review:"Contrôle des anomalies",accounting_report:"Rapport comptable complet"};
+  byId("livePlanIntent").textContent=title[intent]||intent||"Mission";
+  const steps=[
+    ["Comprendre la demande","done","Intention enregistrée"],
+    ["Identifier les pièces",item.missing_roles.length?"waiting":"done",item.missing_roles.length?item.missing_roles.map(x=>x==="purchase"?"Achats":"Ventes").join(", ")+" manquants":"Rôles requis présents"],
+    ["Extraire les données",intakeBusy?"running":failed?"waiting":item.invoices.length?"done":"waiting",item.invoices.length+" facture(s) · "+failed+" fichier(s) non résolu(s)"],
+    ["Vérifier les factures",post?"done":failed||intakeBusy?"pending":"waiting",verified+"/"+item.invoices.length+" confirmées"],
+  ];
+  if(intent!=="invoice_review")steps.push(["Détecter les anomalies",screened?"done":post?"running":"pending",screened?(fraudReview?.data.findings.length??0)+" signalement(s)":"Contrôles locaux"],["Décider des anomalies",checked?"done":screened?"waiting":"pending",screened?(fraudReview?.data.dispositions.length??0)+" décision(s) enregistrée(s)":"Expert-comptable"]);
+  if(intent==="accounting_report")steps.push(["Protéger les données",prepared?"done":checked?"running":"pending","Projection minimale locale"],["Autoriser l’analyse",authorized?"done":prepared?"waiting":"pending","Destination et requête exactes"],["Analyser et contrôler",validated?"done":state==="analysis_sending"?"running":["analysis_invalid","analysis_uncertain"].includes(state)?"error":"pending","Vérification comptable indépendante"],["Préparer le classeur",reportStates.has(state)?"done":validated?"running":"pending","Excel"],["Valider le rapport",state==="released"?"done":reportStates.has(state)?"waiting":"pending","Approbation humaine"]);
+  byId("livePlanSteps").replaceChildren(...steps.map(([name,status,detail])=>{
+    const row=element("li",null,"live-plan-step");
+    row.dataset.state=status;
+    row.append(element("strong",name),element("small",detail));
+    return row;
+  }));
+}
+
 function refreshSimpleShell() {
   if (!simpleMode) return;
   const inMission = selectedCase && activeView !== "create" && activeView !== "dossiers";
@@ -81,6 +115,7 @@ function refreshSimpleShell() {
     liveCase = inMission ? selectedCase.id : null;
     byId("liveState").textContent = inMission ? "Lecture des opérations…" : "Prêt pour une mission";
   }
+  renderLivePlan(inMission ? selectedCase : null);
   if (inMission) {
     byId("liveState").textContent = coordinatorRun ? "Traitement en cours" : stageLabel(selectedCase.state);
     refreshLive();
@@ -880,6 +915,7 @@ function renderExtractionSummary() {
   const editable = ["intake","review"].includes(item.state) && item.role === "expert_comptable";
   const summary = byId("extractionSummary");
   summary.hidden = !total && !intakeBusy;
+  if(simpleMode)renderLivePlan(item);
   if(simpleMode) byId("uploadResults").hidden = !intakeBusy;
   byId("extractionHeading").textContent = intakeBusy ? "Extraction en cours" : "Bilan de l’extraction";
   byId("extractionCounts").textContent = total + " fichier(s) · " + item.invoices.length + " extrait(s) · " + uncertain + " avec champs à vérifier · " + files.filter(file=>file.status==="failed").length + " échec(s) · " + files.filter(file=>file.status==="pending").length + " en attente · " + excluded.length + " exclu(s)";
@@ -1018,6 +1054,18 @@ function renderPrivacy(item, review) {
     ["Empreinte de la projection", "SHA-256 " + review.digest],
   ]);
   byId("privacyBody").textContent = JSON.stringify(data, null, 2);
+  const before=element("div",null,"privacy-side");
+  const after=element("div",null,"privacy-side");
+  before.append(element("h3","Sur cet ordinateur"),element("p","Originaux, noms, matricules et RIB conservés localement"));
+  const sample=item.invoices.find(invoice=>invoice.supplier||invoice.customer);
+  if(sample)before.append(element("p",sample.reference||sample.filename),element("p",sample.direction==="sale"?sample.customer:sample.supplier),element("p",money(sample.totals.gross)));
+  after.append(element("h3","Projection protégée"),element("p","Identifiants pseudonymes, sens et montants nécessaires uniquement"));
+  // Show a real protected record independently. Never infer a token-to-name
+  // mapping by array position or expose the private mapping table.
+  const protectedSample=data.invoices.find(invoice=>invoice.category_code!=="excluded");
+  if(protectedSample)after.append(element("p",protectedSample.token),element("p","Identités et RIB : retirés"),element("p",protectedSample.lines.length+" ligne(s) protégée(s)"));
+  byId("privacyComparison").replaceChildren(before,after);
+  byId("privacyComparison").append(element("small","Exemples du dossier et de la projection ; la correspondance reste chiffrée localement. Aucun envoi à ce stade.","muted"));
 }
 
 const amounts = {net: "Montant HT", vat: "TVA", gross: "Montant TTC"};

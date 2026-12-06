@@ -242,18 +242,39 @@ def _recognized(rows):
     return core, len(fields - {None})
 
 
-def _recover_ocr(png, width, height, page, first):
-    if _recognized(first) >= (3, 5):
+def _ocr_quality(rows):
+    """Rank local OCR candidates by source coverage, never by balanced amounts."""
+    fields = {row_parts(row["text"])[0] for row in rows}
+    normalized = [french_intake.normalize(row["text"]) for row in rows]
+    labels = {key for text in normalized if (key := french_intake._total_key(text))}
+    confidence = [Decimal(row["confidence"]) for row in rows if row.get("confidence") is not None]
+    mean = sum(confidence, Decimal(0)) / len(confidence) if confidence else Decimal(0)
+    return len(fields - {None}) + len(labels), len(labels), mean
+
+
+def _recover_ocr(png, width, height, page, first, trace=None):
+    quality = _ocr_quality(first)
+    if _recognized(first) >= (3, 5) and quality[1] >= 3 and quality[2] >= Decimal(".80"):
         return first
     with Image.open(BytesIO(png)) as image:
         improved = ImageOps.autocontrast(ImageOps.grayscale(image), cutoff=1)
         buffer = BytesIO()
         improved.save(buffer, format="PNG")
-    try:
-        retry = _ocr(buffer.getvalue(), width, height, page, segmentation=11)
-    except IntakeError:
-        return first
-    return retry if _recognized(retry) > _recognized(first) else first
+    best = first
+    for segmentation in (6, 11):
+        if trace is not None:
+            trace.append({"tool": f"ocr_contrast_psm{segmentation}", "status": "started"})
+        try:
+            retry = _ocr(buffer.getvalue(), width, height, page, segmentation=segmentation)
+        except IntakeError:
+            if trace is not None:
+                trace.append({"tool": f"ocr_contrast_psm{segmentation}", "status": "rejected"})
+            continue
+        if trace is not None:
+            trace.append({"tool": f"ocr_contrast_psm{segmentation}", "status": "completed"})
+        if _ocr_quality(retry) > _ocr_quality(best):
+            best = retry
+    return best
 
 
 def _open_pdf(body):
@@ -263,7 +284,7 @@ def _open_pdf(body):
         raise IntakeError("The PDF could not be decoded") from error
 
 
-def _pdf_rows(body):
+def _pdf_rows(body, trace=None):
     rows = []
     with _open_pdf(body) as pdf:
         if not pdf.is_pdf or pdf.needs_pass or not 1 <= len(pdf) <= MAX_PAGES:
@@ -277,7 +298,8 @@ def _pdf_rows(body):
                 bounds = pymupdf.Rect(word[:4]) * page.rotation_matrix
                 words[tuple(word[5:7])].append((*bounds, word[4], "1.000"))
             extracted = _rows(words, width, height, index, "pdf")
-            if any(field_path(row["text"].partition(":")[0]) for row in extracted):
+            native_labels = {key for row in extracted if (key := french_intake._total_key(french_intake.normalize(row["text"])))}
+            if any(field_path(row["text"].partition(":")[0]) for row in extracted) or len(native_labels) >= 2:
                 rows.extend(extracted)
             else:
                 pixels = page.get_pixmap(dpi=144, alpha=False)
@@ -285,10 +307,10 @@ def _pdf_rows(body):
                     raise IntakeError("The scanned PDF page is too large")
                 png = pixels.tobytes("png")
                 first = _ocr(png, pixels.width, pixels.height, index)
-                if _recognized(first) < (3, 5):
+                if _recognized(first) < (3, 5) or _ocr_quality(first)[2] < Decimal(".80"):
                     clearer = page.get_pixmap(dpi=180, alpha=False)
                     if clearer.width * clearer.height <= MAX_PIXELS:
-                        first = _recover_ocr(clearer.tobytes("png"), clearer.width, clearer.height, index, first)
+                        first = _recover_ocr(clearer.tobytes("png"), clearer.width, clearer.height, index, first, trace)
                 rows.extend(first)
         return rows, len(pdf)
 
@@ -450,12 +472,13 @@ def ingest_document(body, kind, **scope):
     if kind == "xlsx":
         snapshot = french_intake.from_xlsx(body, **scope)
         return decode(snapshot, **scope), snapshot
+    trace = []
     if kind == "pdf":
-        rows, pages = _pdf_rows(body)
+        rows, pages = _pdf_rows(body, trace)
     elif kind == "image":
         png, width, height = _image_page(body)
         first = _ocr(png, width, height, 1)
-        rows, pages = _recover_ocr(png, width, height, 1, first), 1
+        rows, pages = _recover_ocr(png, width, height, 1, first, trace), 1
     else:
         raise IntakeError("Choose a supported file type")
     try:
@@ -467,6 +490,7 @@ def ingest_document(body, kind, **scope):
         )
         snapshot["pages"] = pages
         snapshot["kind"] = kind
+    snapshot["tool_trace"] = trace
     return decode(snapshot, **scope), snapshot
 
 

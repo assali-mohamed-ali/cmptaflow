@@ -811,6 +811,9 @@ class Workflow:
                 self._save_intake_metadata(db,case,intake_id,meta,"extracted")
                 db.execute("UPDATE intake_files SET invoice_id=?,body=NULL WHERE case_id=? AND id=?", (invoice.id,case_id,intake_id))
             version = self._change(db, case, session, "review", "document.uploaded", document_id, digest)
+            for operation in (extraction or {}).get("tool_trace", ()):
+                self._audit(db, case_id, session, version, "agent." + operation["status"],
+                            f"{document_id}/{version}/{operation['tool']}")
             if extraction and isinstance(extraction.get("source"), dict):
                 methods = {row.get("method") for row in extraction["source"].get("rows", ())}
                 for method, tool in (("ocr", "tesseract_ocr"), ("pdf", "pdf_text")):
