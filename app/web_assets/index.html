@@ -169,7 +169,7 @@
       </details>
     </section>
     <section id="documentsPage" data-view="documents" hidden>
-      <h1>Documents</h1><p class="simple-only muted">Validation 1 · Vérifiez les valeurs extraites à partir des pièces originales.</p><button id="extractedArtifact" class="quiet simple-only" type="button" hidden>Consulter le fichier commun</button><details id="extractedDetails" class="simple-only" hidden><summary>Fichier consolidé · extrait</summary><p id="extractedMeta"></p><pre id="extractedContent" tabindex="0"></pre></details>
+      <h1>Documents</h1><p class="simple-only muted">Validation 1 · Vérifiez les valeurs extraites à partir des pièces originales.</p><button id="extractedArtifact" class="quiet simple-only" type="button" hidden>Consulter le fichier commun</button><details id="extractedDetails" class="simple-only" hidden><summary>Fichier consolidé · extrait</summary><p id="extractedMeta"></p><pre id="extractedContent" tabindex="0"></pre><p class="help">Ce fichier local contient des données comptables sensibles.</p><button id="exportExtracted" class="quiet" type="button">Télécharger le JSON</button></details>
       <p id="documentTip" class="help"></p>
       <form id="upload" class="stack">
         <div class="columns">
@@ -254,7 +254,7 @@
       </details>
     </section>
     <section id="fraudPanel" data-view="fraud" tabindex="-1" hidden>
-      <h2>Contrôle de fraude</h2><p class="simple-only muted">Validation 2 · Examinez les anomalies et décidez quelles factures retenir.</p><button id="fraudArtifact" class="quiet simple-only" type="button">Consulter le rapport commun</button><details id="fraudDetails" class="simple-only" hidden><summary>Rapport consolidé · anomalies</summary><pre id="fraudContent" tabindex="0"></pre></details>
+      <h2>Contrôle de fraude</h2><p class="simple-only muted">Validation 2 · Examinez les anomalies et décidez quelles factures retenir.</p><button id="fraudArtifact" class="quiet simple-only" type="button">Consulter le rapport commun</button><details id="fraudDetails" class="simple-only" hidden><summary>Rapport consolidé · anomalies</summary><pre id="fraudContent" tabindex="0"></pre><button id="exportFraud" class="quiet" type="button">Télécharger le JSON</button></details>
       <div id="fraudMetrics" class="metrics"></div>
       <p id="historyStatus"></p>
       <div class="filters"><label>Règle <select id="fraudRule"></select></label>

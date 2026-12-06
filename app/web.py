@@ -81,7 +81,11 @@ def _api(workflow, environ, method, path):
                 raise AccessDenied("Company is unavailable")
             if environ.get("HTTP_X_AGENT_INTAKE") != "0":
                 payload["assessed_intent"] = assess_intake(payload["request"], payload["period"])
-            return {"id": workflow.create_case(token, **payload)}
+            case_id = workflow.create_case(token, **payload)
+            if "assessed_intent" in payload:
+                workflow.audit_agent(token, case_id, run_id=str(uuid4()),
+                                     tool="intent_" + payload["assessed_intent"], status="selected", input_version=1)
+            return {"id": case_id}
     case_match = CASE_PATH.fullmatch(path)
     if case_match is None:
         raise LookupError("Route is unavailable")
@@ -108,6 +112,12 @@ def _api(workflow, environ, method, path):
         return workflow.extraction_dataset(token, case_id)
     if method == "GET" and action == "artifacts/fraud":
         return {"name": "fraud_report.json", "data": workflow.fraud_report(token, case_id)}
+    if method == "GET" and action == "activity":
+        params = parse_qs(environ.get("QUERY_STRING", ""), max_num_fields=1)
+        after = params.get("after", ["0"])
+        if len(after) != 1 or not re.fullmatch(r"[0-9]{1,18}", after[0]):
+            raise ValueError("Invalid activity cursor")
+        return workflow.activity(token, case_id, after=int(after[0]))
     if method == "GET" and action == "audit":
         return workflow.audit(token, case_id)
     if method == "GET" and action == "fraud":

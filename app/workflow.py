@@ -648,7 +648,15 @@ class Workflow:
             if extraction is not None:
                 mapped = self._seal(json.dumps(extraction).encode(), case["client_id"], case_id, "extraction", document_id)
                 db.execute("INSERT INTO extractions VALUES (?, ?, ?)", (case_id, document_id, mapped))
-            self._change(db, case, session, "review", "document.uploaded", document_id, digest)
+            version = self._change(db, case, session, "review", "document.uploaded", document_id, digest)
+            if extraction and isinstance(extraction.get("source"), dict):
+                methods = {row.get("method") for row in extraction["source"].get("rows", ())}
+                for method, tool in (("ocr", "tesseract_ocr"), ("pdf", "pdf_text")):
+                    if method in methods:
+                        self._audit(db, case_id, session, version, "agent.completed",
+                                    f"{document_id}/{version}/{tool}")
+            self._audit(db, case_id, session, version, "agent.completed",
+                        f"{document_id}/{version}/normalize_invoice")
             return invoice.id
 
     def inspect_invoice(self, token, case_id, invoice_id):
@@ -1209,6 +1217,17 @@ class Workflow:
             self._case(db, session, case_id)
             return [dict(row) for row in db.execute(
                 "SELECT * FROM audit WHERE case_id = ? ORDER BY sequence", (case_id,),
+            )]
+
+    def activity(self, token, case_id, *, after=0):
+        """Bounded, scoped event cursor; no document content or model reasoning."""
+        with self._transaction() as db:
+            session = self._session(db, token)
+            self._case(db, session, case_id)
+            return [dict(row) for row in db.execute(
+                """SELECT sequence,event,subject,at FROM audit
+                   WHERE case_id=? AND sequence>? ORDER BY sequence LIMIT 250""",
+                (case_id, after),
             )]
 
     def audit_agent(self, token, case_id, *, run_id, tool, status, input_version):

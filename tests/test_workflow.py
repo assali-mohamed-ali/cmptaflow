@@ -205,6 +205,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual((listing[0]["document_count"], listing[0]["verified_count"]), (1, 0))
         self.assertTrue(listing[0]["last_activity"])
         self.assertEqual(json.loads(request("GET", "/api/cases", self.other)[1]), [])
+        activity = json.loads(request("GET", case_url + "/activity", self.reviewer)[1])
+        self.assertTrue(any(row["event"] == "agent.started" and row["subject"].endswith("/parse_json") for row in activity))
+        self.assertTrue(any(row["event"] == "agent.completed" and row["subject"].endswith("/parse_json") for row in activity))
+        self.assertEqual(request("GET", case_url + "/activity", self.other)[0], "403 Forbidden")
+        self.assertEqual(request("GET", case_url + "/artifacts/extracted", self.other)[0], "403 Forbidden")
+        artifact = json.loads(request("GET", case_url + "/artifacts/extracted", self.reviewer)[1])
+        self.assertEqual(len(artifact["data"]["invoices"]), 1)
         invoice = json.loads(request("GET", case_url, self.reviewer)[1])["invoices"][0]
         self.assertEqual(invoice["filename"], "facture privée.json")
         self.assertEqual(invoice["supplier"], "Synthetic Paper Supplier")

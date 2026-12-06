@@ -396,6 +396,38 @@ async function main() {
       const sample = duration.filter(e => pattern.test(e.url)).map(e => e.ms).sort((a,b) => a-b);
       if (sample.length) console.log("Resource timing (ms):", label, "samples", sample.length, "median", sample[Math.floor(sample.length/2)]);
     }
+    // Exercise the default single-workspace UI using actual directory inputs.
+    const simple = await browser.newPage({viewport: {width: 1440, height: 900}});
+    await simple.goto(process.env.DEMO_URL);
+    await simple.locator("#token").fill(process.env.DEMO_EXPERT);
+    await simple.locator("#signIn").click();
+    await simple.locator("#composer").waitFor();
+    assert.equal(await simple.locator("#sidebar").isVisible(), false);
+    assert.equal(await simple.locator("#livePanel").isVisible(), true);
+    const purchaseDir = path.join(process.env.DEMO_SCRATCH, "Achats");
+    const saleDir = path.join(process.env.DEMO_SCRATCH, "Ventes");
+    fs.mkdirSync(purchaseDir, {recursive:true});
+    fs.mkdirSync(saleDir, {recursive:true});
+    fs.copyFileSync(path.resolve("fixtures/purchase-invoice.json"), path.join(purchaseDir,"achat.json"));
+    fs.copyFileSync(path.resolve("fixtures/sale-invoice.json"), path.join(saleDir,"vente.json"));
+    assert.equal(await simple.locator("#draftPurchase").getAttribute("webkitdirectory"), "");
+    await simple.locator("#draftPurchase").setInputFiles(purchaseDir);
+    await simple.locator("#draftSale").setInputFiles(saleDir);
+    await simple.locator("#purchaseCount").getByText("1 fichier(s) sélectionné(s)").waitFor();
+    await simple.locator("#companyList").selectOption({index:1});
+    await simple.locator("#create input[name=period]").fill("2026-12");
+    await simple.locator("#create textarea").fill("Vérifie les informations de ces factures.");
+    await simple.locator("#createCase").click();
+    await simple.locator("#liveEvents").getByText("Parseur JSON", {exact:true}).first().waitFor({timeout:140000});
+    await simple.locator("#invoices tbody tr").nth(1).waitFor({timeout:140000});
+    await simple.locator("#extractedArtifact").click();
+    await simple.locator("#extractedDetails").waitFor();
+    const artifact = JSON.parse(await simple.locator("#extractedContent").textContent());
+    assert.equal(artifact.invoices.length,2);
+    assert.ok(artifact.invoices.every(row=>row.id && row.document_id));
+    if (screenshots) await simple.screenshot({path:path.join(screenshots,"19-simple-mission.png"), animations:"disabled"});
+    await simple.close();
+    console.log("PASS: simplified workspace folder intake, consolidated artifact and real activity events");
     console.log("Acceptance timing (seconds):", JSON.stringify(timings));
     if (axe) console.log("Axe WCAG A/AA checks passed:", [...checks].join(", "));
 

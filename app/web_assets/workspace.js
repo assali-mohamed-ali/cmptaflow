@@ -21,7 +21,7 @@ let sourceReady = false;
 const mobileNav = matchMedia("(max-width: 800px)");
 const simpleMode = new URLSearchParams(location.search).get("advanced") !== "1";
 document.body.classList.toggle("simple-mode", simpleMode);
-let liveCursor = "";
+let liveCursor = 0;
 let liveBusy = false;
 let liveCase = null;
 const liveToolNames = {
@@ -35,7 +35,23 @@ const liveToolNames = {
   request_report_approval: "Validation humaine 3", request_release: "Mise à disposition",
   request_cloud_dispatch: "Autorisation d’envoi externe", request_documents: "Pièces manquantes",
   inspect_missing_fields: "Contrôle des champs", suggest_source_candidate: "Proposition locale",
-  finish: "Mission terminée"
+  finish: "Mission terminée", tesseract_ocr: "Tesseract OCR", pdf_text: "PyMuPDF · texte natif",
+  normalize_invoice: "Normalisation comptable", intent_accounting_report: "Mission : rapport comptable",
+  intent_fraud_review: "Mission : contrôle des anomalies", intent_invoice_review: "Mission : vérification des factures"
+};
+const toolDetails = {
+  parse_json: "Format JSON détecté", parse_xml: "Format XML détecté",
+  extract_pdf: "Signature PDF reconnue", extract_image: "Image PNG ou JPEG reconnue",
+  screen_fraud: "Factures vérifiées : contrôler les anomalies",
+  prepare_privacy: "Contrôle terminé : minimiser et protéger les données",
+  prepare_analysis: "Projection approuvée : préparer la requête",
+  dispatch_local_analysis: "Requête locale autorisée",
+  generate_workbook: "Résultat comptable validé",
+  complete_verification: "Toutes les révisions requises sont confirmées",
+  complete_fraud_review: "Décisions requises enregistrées",
+  intent_accounting_report: "Instruction classée par le modèle local",
+  intent_fraud_review: "Instruction classée par le modèle local",
+  intent_invoice_review: "Instruction classée par le modèle local"
 };
 function simpleStage(state) {
   if (!state || ["intake", "review", "verified"].includes(state)) return 1;
@@ -54,7 +70,7 @@ function refreshSimpleShell() {
   byId("extractedArtifact").hidden = !inMission || !selectedCase.invoices.length;
   if (!inMission || liveCase !== selectedCase.id) {
     byId("liveEvents").replaceChildren();
-    liveCursor = "";
+    liveCursor = 0;
     liveCase = inMission ? selectedCase.id : null;
     byId("liveState").textContent = inMission ? "Lecture des opérations…" : "Prêt pour une mission";
   }
@@ -68,19 +84,18 @@ async function refreshLive() {
   const id = liveCase;
   liveBusy = true;
   try {
-    const events = await api("/api/cases/" + id + "/audit");
+    const events = await api("/api/cases/" + id + "/activity?after=" + liveCursor);
     if (liveCase !== id) return;
     const visible = events.filter(e => e.event.startsWith("agent.") || [
       "case.created", "document.uploaded", "invoice.approved", "invoice.corrected",
       "fraud.screened", "fraud.disposition", "privacy.tokenized", "privacy.approved",
       "analysis.approved", "workbook.approved", "workbook.released", "workbook.downloaded"
     ].includes(e.event));
-    const cursor = String(visible.at(-1)?.sequence || "");
-    if (cursor === liveCursor) return;
-    liveCursor = cursor;
+    if (!events.length) return;
+    liveCursor = events.at(-1).sequence;
     const list = byId("liveEvents");
     const nearEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 50;
-    list.replaceChildren(...visible.slice(-80).map(e => {
+    list.append(...visible.map(e => {
       const agent = e.event.startsWith("agent.");
       const state = agent ? e.event.split(".")[1] : "completed";
       const tool = agent ? (e.subject || "").split("/").at(-1) : "";
@@ -89,8 +104,10 @@ async function refreshLive() {
       const line = element("li");
       line.dataset.state = state;
       line.append(element("strong", label), element("small", status + " · " + new Date(e.at).toLocaleTimeString("fr-TN")));
+      if (state === "selected" && toolDetails[tool]) line.append(element("small", toolDetails[tool]));
       return line;
     }));
+    while (list.children.length > 100) list.firstElementChild.remove();
     if (nearEnd) list.scrollTop = list.scrollHeight;
   } catch {
     if (liveCase === id) byId("liveState").textContent = "Activité momentanément indisponible";
@@ -135,6 +152,19 @@ byId("fraudArtifact").addEventListener("click", run(async () => {
   byId("fraudDetails").hidden = false;
   byId("fraudDetails").open = true;
 }));
+for (const [button, content, filename] of [
+  ["exportExtracted","extractedContent","extracted_invoices.json"],
+  ["exportFraud","fraudContent","fraud_report.json"]
+]) {
+  byId(button).addEventListener("click", () => {
+    const value = byId(content).textContent;
+    if (!value) return;
+    const url = URL.createObjectURL(new Blob([value], {type:"application/json"}));
+    const link = document.createElement("a");
+    link.href = url; link.download = filename; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+}
 
 const routes = {
   dashboard: ["Tableau de bord", "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
