@@ -7,6 +7,8 @@ let analysisReview = null;
 let workbook = null;
 let sourceUrl = null;
 let coordinatorRun = null;
+let verificationHandoff = null;
+let handoffError = null;
 let activeView = "dashboard";
 let caseLoad = 0;
 let cases = [];
@@ -374,6 +376,45 @@ function workflowView(state) {
   return "assistant";
 }
 
+function canContinueVerification(item) {
+  return Boolean(item && !intakeBusy && !unresolvedIntake(item).length && item.invoices.length
+    && !item.missing_roles.length && item.invoices.every(invoice => invoice.verified)
+    && (item.state === "review" || (item.state === "verified" && item.assessed_intent !== "invoice_review")));
+}
+
+// The last explicit approval is the only normal user action needed to leave HV1.
+// LangGraph executes the existing deterministic completion and screening tools;
+// server-side revision, role, scope and unresolved-intake guards remain authoritative.
+async function continueAfterVerification(id) {
+  if (!simpleMode || selectedCase?.id !== id || !canContinueVerification(selectedCase)) return false;
+  if (verificationHandoff) return true;
+  verificationHandoff = id;
+  handoffError = null;
+  navigate("processing");
+  try {
+    await coordinate({automatic:true, verificationComplete:true});
+    if (selectedCase?.id === id && activeView === "processing") {
+      if (canContinueVerification(selectedCase)) {
+        handoffError = {id, message:"Le traitement n’a pas atteint l’étape suivante. Réessayez sans revalider les factures."};
+      } else {
+        navigate(workflowView(selectedCase.state));
+      }
+    }
+  } catch (error) {
+    if (selectedCase?.id === id) {
+      handoffError = {id, message:"Les confirmations sont enregistrées. Le contrôle n’a pas pu démarrer : " + error.message};
+      try {
+        await refreshCases(id);
+        if (!canContinueVerification(selectedCase) && activeView === "processing") navigate(workflowView(selectedCase.state));
+      } catch { /* keep the recovery action visible */ }
+    }
+  } finally {
+    verificationHandoff = null;
+    if (selectedCase?.id === id) { updateMissionPresentation(); refreshSimpleShell(); }
+  }
+  return true;
+}
+
 function updateMissionPresentation() {
   const state = selectedCase?.state;
   const intent = selectedCase?.assessed_intent;
@@ -393,17 +434,23 @@ function updateMissionPresentation() {
   resume.hidden = !state || ["intake","review"].includes(state);
   if (!resume.hidden) resume.textContent = reportStates.has(state) ? "Revenir au rapport →" : state === "verified" ? "Reprendre la mission →" : "Revenir au contrôle des anomalies →";
   const processing = byId("missionProcessing");
-  processing.hidden = state !== "verified";
-  byId("processingTitle").textContent = intent === "invoice_review" ? "Vérification terminée" : "Préparation du contrôle";
-  byId("processingDetail").textContent = intent === "invoice_review"
+  const continuing = canContinueVerification(selectedCase);
+  const busy = verificationHandoff === selectedCase?.id || Boolean(coordinatorRun);
+  const done = state === "verified" && intent === "invoice_review";
+  const error = handoffError?.id === selectedCase?.id ? handoffError.message : null;
+  processing.hidden = state !== "verified" && !continuing;
+  byId("processingTitle").textContent = done ? "Vérification terminée" : "Toutes les factures sont vérifiées";
+  byId("processingDetail").textContent = done
     ? "Toutes les factures requises sont vérifiées. La mission est terminée."
-    : coordinatorRun ? "L’agent poursuit le traitement." : "Les factures sont vérifiées. Reprenez le traitement si nécessaire.";
-  byId("resumeMission").hidden = state !== "verified" || intent === "invoice_review" || Boolean(coordinatorRun);
+    : busy ? (intent === "invoice_review" ? "Clôture de la vérification…" : "L’agent lance automatiquement le contrôle des anomalies…")
+    : error || "Le traitement peut reprendre sans revalider les factures.";
+  byId("resumeMission").hidden = !continuing || busy;
 }
 async function chooseCase(id, view) {
   if (!(await openCase(id))) return;
   byId("caseList").value = id;
   await navigate(view || workflowView(selectedCase.state));
+  if (!view && simpleMode) await continueAfterVerification(id);
 }
 
 function renderCases() {
@@ -605,12 +652,13 @@ async function refreshCompanies(companyId) {
   optionsFrom("companyFilter", companies.map((item) => [item.id, item.name]), "Toutes les sociétés");
 }
 
-async function coordinate({automatic = false} = {}) {
-  if (!selectedCase || intakeBusy || unresolvedIntake(selectedCase).length || (automatic && (byId("pauseAssistant").checked || byId("deterministicMode").checked))) return;
+async function coordinate({automatic = false, verificationComplete = false} = {}) {
+  const requiredHandoff = simpleMode && verificationComplete && canContinueVerification(selectedCase);
+  if (!selectedCase || intakeBusy || unresolvedIntake(selectedCase).length || (automatic && !requiredHandoff && (byId("pauseAssistant").checked || byId("deterministicMode").checked))) return;
   const id = selectedCase.id;
   if (coordinatorRun) {
     await coordinatorRun.catch(() => {});
-    if (selectedCase?.id === id) await coordinate({automatic});
+    if (selectedCase?.id === id) await coordinate({automatic, verificationComplete});
     return;
   }
   const form = byId("agentForm");
@@ -644,8 +692,9 @@ async function coordinate({automatic = false} = {}) {
   coordinatorRun = (async () => {
     const url = "/api/cases/" + id;
     const current = await api(url);
-    await api(url + "/agent", "POST", {expected_version: current.version, provider});
+    const result = await api(url + "/agent", "POST", {expected_version: current.version, provider});
     if (selectedCase?.id === id) await refreshCases(id);
+    if (verificationComplete && result?.error) throw new Error(assistantErrors[result.error] || "L’agent a interrompu le traitement.");
   })();
   try {
     await coordinatorRun;
@@ -875,7 +924,9 @@ function renderExtractionSummary() {
           await api(path+"/exclude","POST",{expected_version:selectedCase.version,reason:reason.value});
           await refreshCases(item.id);
         }finally{intakeBusy=false;renderExtractionSummary();}
-        if(selectedCase?.id===item.id&&!unresolvedIntake(selectedCase).length&&!selectedCase.invoices.some(invoice=>!invoice.verified))await coordinate({automatic:true});
+        if(selectedCase?.id===item.id&&!unresolvedIntake(selectedCase).length&&!selectedCase.invoices.some(invoice=>!invoice.verified)) {
+          if(!await continueAfterVerification(item.id)) await coordinate({automatic:true});
+        }
       }));
       details.append(form);actions.append(details);
     }
@@ -885,7 +936,7 @@ function renderExtractionSummary() {
   button.hidden=!editable||!remaining;
   button.disabled=intakeBusy||unresolved.length>0;
   button.textContent=item.invoices.some(invoice=>invoice.verified)?"Reprendre la vérification":"Commencer la vérification";
-  byId("verificationHint").textContent=intakeBusy?"L’agent analyse les fichiers.":unresolved.length?"Résolvez ou excluez les fichiers non extraits avant de continuer.":remaining?remaining+" facture(s) restante(s) à vérifier.":item.invoices.length?"Toutes les factures extraites ont été vérifiées.":"Aucune facture exploitable.";
+  byId("verificationHint").textContent=intakeBusy?"L’agent analyse les fichiers.":unresolved.length?"Résolvez ou excluez les fichiers non extraits avant de continuer.":remaining?remaining+" facture(s) restante(s) à vérifier.":item.invoices.length && item.missing_roles.length?"Toutes les factures extraites sont vérifiées. Ajoutez les pièces "+item.missing_roles.map(role=>role==="purchase"?"d’achats":"de ventes").join(" et ")+" manquantes.":item.invoices.length?"Toutes les factures extraites ont été vérifiées.":"Aucune facture exploitable.";
 }
 
 async function resolveIntake(item,file,replacement) {
@@ -900,7 +951,9 @@ async function resolveIntake(item,file,replacement) {
     try{if(selectedCase?.id===item.id)await refreshCases(item.id);}
     finally{intakeBusy=false;renderExtractionSummary();}
   }
-  if(selectedCase?.id===item.id&&!unresolvedIntake(selectedCase).length&&selectedCase.invoices.length&&!selectedCase.invoices.some(invoice=>!invoice.verified))await coordinate({automatic:true});
+  if(selectedCase?.id===item.id&&!unresolvedIntake(selectedCase).length&&selectedCase.invoices.length&&!selectedCase.invoices.some(invoice=>!invoice.verified)) {
+    if(!await continueAfterVerification(item.id)) await coordinate({automatic:true});
+  }
 }
 function renderDocuments() {
   if (!selectedCase) return;
@@ -1923,8 +1976,9 @@ byId("approve").addEventListener("click", run(async () => {
     }
   }
   invoiceQueue = null;
+  if (simpleMode && await continueAfterVerification(dossier)) return;
   await coordinate({automatic: true});
-  if (activeView === "verification") navigate(workflowView(selectedCase.state));
+  if (selectedCase?.id === dossier && activeView === "verification") navigate(workflowView(selectedCase.state));
 }));
 byId("suggestCorrection").addEventListener("click", run(async () => {
   if (!sourceReady || !review) return;
@@ -2182,7 +2236,7 @@ if (simpleMode) {
     if (selectedCase) navigate(workflowView(selectedCase.state));
   });
   byId("processingDocuments").addEventListener("click", () => navigate("documents"));
-  byId("resumeMission").addEventListener("click", run(() => coordinate({automatic:true})));
+  byId("resumeMission").addEventListener("click", run(() => selectedCase && continueAfterVerification(selectedCase.id)));
   byId("fraudStatus").value = "pending";
 }
 bootWorkspace();

@@ -155,3 +155,26 @@ class AgentTests(unittest.TestCase):
             result = self.advance(Agent(self.store, self.select))
         self.assertEqual(result["error"], "action_limit")
         self.assertEqual(self.store.snapshot(self.reviewer, self.case)["state"], "verified")
+
+    def test_final_confirmation_handoff_needs_no_model_decision_or_second_approval(self):
+        # Both mandatory roles are present, and every exact revision is approved.
+        ids = []
+        for version, role in enumerate(("purchase", "sale"), 1):
+            ids.append(self.store.upload_json(
+                self.reviewer, self.case, expected_version=version,
+                body=(FIXTURES / f"{role}-invoice.json").read_bytes(), role=role,
+            ))
+        for invoice in ids:
+            shown = self.store.inspect_invoice(self.reviewer,self.case,invoice)
+            self.store.approve_invoice(self.reviewer,self.case,invoice,
+                expected_version=shown["case_version"],revision=shown["invoice"]["revision"],digest=shown["digest"])
+        def no_model(context, allowed):
+            raise AssertionError("Post-HV1 deterministic transitions must not require a model decision")
+        result = self.advance(Agent(self.store,no_model))
+        self.assertEqual(result["stage"],"privacy_review")
+        self.assertEqual(result["pending"],"privacy_approval")
+        events = [row["event"] for row in self.store.audit(self.reviewer,self.case)]
+        self.assertEqual(events.count("invoice.approved"),2)
+        self.assertEqual(events.count("case.verified"),1)
+        self.assertEqual(events.count("fraud.screened"),1)
+        self.assertEqual(events.count("privacy.approved"),0)

@@ -479,7 +479,7 @@ async function main() {
     await simple.locator("#purchaseCount").filter({hasText:"1 fichier(s) sélectionné(s)"}).waitFor();
     await simple.locator("#companyList").selectOption({index:1});
     await simple.locator("#create input[name=period]").fill("2026-12");
-    await simple.locator("#create textarea").fill("Vérifie les informations de ces factures.");
+    await simple.locator("#create textarea").fill("Analyse les factures d’achats et de ventes, détecte les anomalies et prépare le bilan comptable Excel.");
     await simple.locator("#createCase").click();
     await simple.locator("#liveEvents").getByText("Parseur JSON", {exact:true}).first().waitFor({timeout:140000});
     await simple.locator("#invoices tbody tr").nth(1).waitFor({timeout:140000});
@@ -519,10 +519,24 @@ async function main() {
     await simple.locator("#approve:enabled").click();
     await simple.locator("#queueHint").filter({hasText:"1 facture(s)"}).waitFor({timeout:140000});
     assert.equal(approvals.length, 1);
+    // Even a deterministic intake option must not leave the expert stranded after HV1.
+    await simple.locator("#deterministicMode").evaluate(input => {input.checked=true;});
     await simple.locator("#approve:enabled").click();
     await simple.locator("#reviewPanel").waitFor({state:"hidden",timeout:140000});
     assert.equal(approvals.length, 2);
     assert.notEqual(approvals[0], approvals[1]);
+    await simple.locator("#hv2Workspace").waitFor({timeout:140000});
+    const completedCase=await simple.locator("#caseList").inputValue();
+    const audit=await simple.evaluate(async id=>{
+      const session=await fetch("/api/local-session",{method:"POST",headers:{"X-ComptaFlow-Local":"1"}});
+      const {token}=await session.json();
+      const response=await fetch("/api/cases/"+id+"/audit",{headers:{Authorization:"Bearer "+token}});
+      return response.json();
+    },completedCase);
+    assert.equal(audit.filter(row=>row.event==="case.verified").length,1);
+    assert.equal(audit.filter(row=>row.event==="fraud.screened").length,1);
+    assert.equal(await simple.locator("#resumeMission").isVisible(),false);
+    if(screenshots)await simple.screenshot({path:path.join(screenshots,"25-automatic-hv2.png"),animations:"disabled"});
 
     await simple.close();
     console.log("PASS: simplified workspace folder intake, consolidated artifact and real activity events");
