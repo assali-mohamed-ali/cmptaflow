@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - feature/11-document-adapters
+      - architecture/**
 
 permissions:
   contents: read
@@ -21,13 +22,44 @@ jobs:
       - name: Install real OCR and PDF runtimes
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
+          sudo apt-get install --yes --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra tesseract-ocr-ara fonts-dejavu-core
           tesseract --version
           tesseract --list-langs
           python3 -m venv .venv
           .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m pip check
+          .venv/bin/python -m pip install ruff==0.11.13
+      - name: Compile and check Python sources
+        run: |
+          .venv/bin/python -m compileall -q app tests scripts
+          .venv/bin/ruff check --select E9,F63,F7,F82 app tests scripts
+          for script in scripts/*local*.sh; do bash -n "$script"; done
+          for language in eng fra ara; do tesseract --list-langs | grep -qx "$language"; done
       - name: Run tests with live OCR required
         env:
           COMPTAFLOW_REQUIRE_LIVE_OCR: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: .venv/bin/python -m unittest discover -s tests -v
+      - name: Verify Linux process lifecycle with a loopback readiness fixture
+        run: bash scripts/test-linux-lifecycle.sh
+
+  windows-regression:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Install Python requirements
+        run: |
+          py -3.12 -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+          .\.venv\Scripts\python.exe -m pip check
+      - name: Run Windows regression and validate PowerShell syntax
+        run: |
+          .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path scripts/local.ps1), [ref]$null, [ref]$parseErrors
+          ) | Out-Null
+          if ($parseErrors) { throw ($parseErrors -join "`n") }

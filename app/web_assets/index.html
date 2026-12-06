@@ -1,21 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="fr">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ComptaFlow · Invoice workspace</title>
+  <title>ComptaFlow · Espace comptable</title>
   <style>
     :root { color-scheme: light; font: 16px system-ui, sans-serif; background: #f1f1e8; color: #172d27; }
     body { margin: 0; }
     header { background: #153f36; color: #fff; padding: 1.5rem max(1rem, calc((100vw - 1120px)/2)); }
-    h1 { margin: 0; font-size: 1.65rem; }
+    h1 { color: #f3cf81; margin: 0; font-size: 1.65rem; }
     h2 { margin: 0 0 1rem; font-size: 1.25rem; }
     h3 { margin-bottom: .5rem; }
     main { max-width: 1120px; margin: auto; padding: 1rem; display: grid; gap: 1rem; }
     section { padding: 1.25rem; border: 1px solid #bcc9be; background: #fff; border-radius: .65rem; }
     form, .actions { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-bottom: .75rem; }
     label { display: grid; gap: .4rem; max-width: 100%; }
-    input, select, button { font: inherit; padding: .55rem .7rem; border: 1px solid #657b73; border-radius: .35rem; }
+    input, select, textarea, button { font: inherit; padding: .55rem .7rem; border: 1px solid #657b73; border-radius: .35rem; }
     button { background: #19614d; color: #fff; cursor: pointer; }
     button:disabled { background: #63736b; cursor: default; }
     input[type=password] { width: min(22rem, 68vw); }
@@ -32,109 +32,127 @@
   <script src="/workspace.js" defer></script>
 </head>
 <body>
-  <header><h1>ComptaFlow invoice workspace</h1></header>
+  <header><h1>ComptaFlow</h1><p>L’IA prépare. Le code vérifie. L’expert-comptable décide.</p></header>
   <main>
     <section aria-label="Session">
       <form id="login">
-        <label>Session token <input id="token" type="password" autocomplete="off" required></label>
-        <button>Open workspace</button><button id="logout" type="button" hidden>Sign out</button>
+        <label>Jeton expert <input id="token" type="password" autocomplete="off" required></label>
+        <button>Ouvrir l’espace</button><button id="logout" type="button" hidden>Se déconnecter</button>
       </form>
       <p id="status" role="status" aria-live="polite"></p>
     </section>
     <section id="intake" hidden>
-      <h2>Cases</h2>
-      <form id="create">
-        <label>Client request <input name="request" maxlength="512" placeholder="Analyze purchase and sales invoices" required></label>
-        <label>Reporting month <input name="period" type="month" required></label>
-        <button>Create case</button>
+      <h2>Tableau de bord</h2>
+      <form id="companyForm">
+        <label>Raison sociale <input name="name" maxlength="128" required></label>
+        <button>Ajouter la société</button>
       </form>
-      <label>Open a case <select id="caseList"></select></label>
+      <form id="create">
+        <label>Société <select id="companyList" name="company_id" required></select></label>
+        <label>Instruction de l'expert-comptable <textarea name="request" maxlength="512" placeholder="Analyse les factures et prépare le dossier comptable." required></textarea></label>
+        <label>Période comptable <input name="period" type="month" required></label>
+        <label><input id="deterministicMode" type="checkbox"> Mode de secours déterministe (rapport complet)</label>
+        <label>Analyse prévue <select id="initialProvider"><option value="local">Ollama local</option><option value="cloud">Groq distant</option></select></label>
+        <button>Créer le dossier</button>
+      </form>
+      <label>Ouvrir un dossier <select id="caseList"></select></label>
     </section>
     <section id="casePanel" hidden>
-      <h2>Case overview</h2>
+      <h2>Dossier comptable</h2>
       <p id="caseSummary"></p>
       <p id="missing"></p>
       <p id="clarification"></p>
       <form id="upload">
-        <label>Document role <select name="role"><option value="purchase">Purchase</option><option value="sale">Sale</option></select></label>
-        <label>Invoice file <input name="file" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" required></label>
-        <button>Attach invoice</button>
+        <label>Nature du lot <select name="role"><option value="purchase">Achats</option><option value="sale">Ventes</option></select></label>
+        <label>Pièces comptables <input name="file" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple required></label>
+        <button>Joindre les pièces</button>
       </form>
+      <ul id="uploadResults" aria-live="polite"></ul>
       <div id="invoices"></div>
       <div class="actions">
-        <button id="finishReview" type="button" hidden>Complete verification</button>
-        <button id="startScreening" type="button" hidden>Screen for fraud indicators</button>
-        <button id="showAudit" type="button" hidden>Show audit events</button>
+        <button id="finishReview" type="button" hidden>Terminer la vérification</button>
+        <button id="startScreening" type="button" hidden>Lancer le contrôle des anomalies</button>
+        <button id="showAudit" type="button" hidden>Afficher le journal d’audit</button>
       </div>
-      <pre id="audit" hidden></pre>
+      <ol id="audit" hidden></ol>
+      <div id="agentPanel" hidden>
+        <h3>Assistant IA</h3>
+        <label><input type="checkbox" id="pauseAssistant"> Suspendre la reprise automatique</label>
+        <form id="agentForm">
+          <label>Fournisseur d’analyse <select name="provider"><option value="local">Ollama (local)</option><option value="cloud">Groq (autorisation et envoi explicites)</option></select></label>
+          <button>Démarrer ou reprendre l’assistant</button>
+        </form>
+        <p id="agentStatus" role="status" aria-live="polite"></p>
+        <details id="agentDetails" hidden><summary>Plan et opérations</summary><ol id="agentTrace"></ol></details>
+      </div>
     </section>
     <section id="reviewPanel" hidden>
-      <h2>Invoice review</h2>
+      <h2>Vérification documentaire</h2>
       <div class="comparison">
         <div>
-          <h3>Original source</h3>
+          <h3>Pièce originale</h3>
           <div id="sourceVisual" hidden>
-            <label>Source evidence <select id="sourceAnchor"></select></label>
-            <div class="source-image"><img id="sourceImage" alt="Original invoice page"><span id="sourceBox" aria-hidden="true"></span></div>
+            <label>Preuve dans la pièce <select id="sourceAnchor"></select></label>
+            <div class="source-image"><img id="sourceImage" alt="Page originale de la facture"><span id="sourceBox" aria-hidden="true"></span></div>
           </div>
           <pre id="source"></pre>
         </div>
-        <div><h3>Current revision and evidence</h3><pre id="revision"></pre></div>
+        <div><h3>Révision et éléments de preuve</h3><pre id="revision"></pre></div>
       </div>
       <form id="correction">
-        <label>Field path <input name="field" placeholder="/totals/gross" required></label>
-        <label>New value <input name="value" maxlength="512"></label>
-        <label>Reason <input name="reason" maxlength="512" required></label>
-        <button>Save correction</button>
-        <button id="suggestCorrection" type="button">Ask local model for a source candidate</button>
+        <label>Champ à vérifier <input name="field" placeholder="/totals/gross" required></label>
+        <label>Nouvelle valeur <input name="value" maxlength="512"></label>
+        <label>Motif <input name="reason" maxlength="512" required></label>
+        <button>Enregistrer la correction</button>
+        <button id="suggestCorrection" type="button">Demander une proposition à Ollama</button>
       </form>
       <p id="candidate" role="status"></p>
-      <button id="approve" type="button">Approve this revision</button>
+      <button id="approve" type="button">Approuver cette révision</button>
     </section>
     <section id="fraudPanel" hidden>
-      <h2>Fraud review</h2>
+      <h2>Contrôle de fraude</h2>
       <p id="historyStatus"></p>
       <div id="findings"></div>
-      <button id="finishFraud" type="button">Complete fraud review</button>
-      <button id="preparePrivacy" type="button" hidden>Prepare protected projection</button>
+      <button id="finishFraud" type="button">Terminer le contrôle</button>
+      <button id="preparePrivacy" type="button" hidden>Préparer les données protégées</button>
     </section>
     <section id="privacyPanel" hidden>
-      <h2>Privacy review</h2>
+      <h2>Confidentialité</h2>
       <p id="privacyStatus"></p>
       <pre id="privacyBody"></pre>
-      <button id="approvePrivacy" type="button">Approve this projection</button>
+      <button id="approvePrivacy" type="button">Approuver ces données protégées</button>
     </section>
     <section id="analysisPanel" hidden>
-      <h2>Model analysis</h2>
+      <h2>Analyse par modèle</h2>
       <p id="analysisStatus"></p>
       <form id="prepareAnalysis">
-        <label>Mode <select name="mode"><option value="local">Local Ollama</option><option value="cloud">Cloud Groq</option></select></label>
-        <button>Prepare model request</button>
+        <label>Mode <select name="mode"><option value="local">Ollama local</option><option value="cloud">Groq distant</option></select></label>
+        <button>Préparer la requête</button>
       </form>
       <pre id="analysisBody" hidden></pre>
       <form id="approveAnalysis" hidden>
         <fieldset>
-          <legend>Restore selected fields in the local workbook</legend>
-          <label><input type="checkbox" name="restore" value="reference"> Invoice reference</label>
-          <label><input type="checkbox" name="restore" value="supplier_name"> Supplier name</label>
-          <label><input type="checkbox" name="restore" value="customer_name"> Customer name</label>
-          <label><input type="checkbox" name="restore" value="supplier_fiscal_ids"> Supplier fiscal IDs</label>
-          <label><input type="checkbox" name="restore" value="customer_fiscal_ids"> Customer fiscal IDs</label>
+          <legend>Champs à restaurer localement dans le classeur</legend>
+          <label><input type="checkbox" name="restore" value="reference"> Référence de facture</label>
+          <label><input type="checkbox" name="restore" value="supplier_name"> Nom du fournisseur</label>
+          <label><input type="checkbox" name="restore" value="customer_name"> Nom du client facturé</label>
+          <label><input type="checkbox" name="restore" value="supplier_fiscal_ids"> Identifiants fiscaux du fournisseur</label>
+          <label><input type="checkbox" name="restore" value="customer_fiscal_ids"> Identifiants fiscaux du client facturé</label>
         </fieldset>
-        <button>Approve this model request</button>
+        <button>Approuver cette requête</button>
       </form>
-      <button id="runAnalysis" type="button" hidden>Send approved request</button>
-      <button id="recoverAnalysis" type="button" hidden>Recover expired dispatch</button>
-      <button id="prepareWorkbook" type="button" hidden>Prepare workbook</button>
+      <button id="runAnalysis" type="button" hidden>Envoyer la requête approuvée</button>
+      <button id="recoverAnalysis" type="button" hidden>Récupérer un envoi expiré</button>
+      <button id="prepareWorkbook" type="button" hidden>Préparer le classeur</button>
     </section>
     <section id="workbookPanel" hidden>
-      <h2>Workbook</h2>
+      <h2>Rapport comptable</h2>
       <p id="workbookDigest"></p>
       <div id="workbookSheets"></div>
       <div class="actions">
-        <button id="approveWorkbook" type="button" hidden>Approve workbook</button>
-        <button id="releaseWorkbook" type="button" hidden>Release this exact workbook</button>
-        <button id="downloadWorkbook" type="button" hidden>Download Excel workbook</button>
+        <button id="approveWorkbook" type="button" hidden>Approuver le classeur</button>
+        <button id="releaseWorkbook" type="button" hidden>Valider la mise à disposition de ce classeur</button>
+        <button id="downloadWorkbook" type="button" hidden>Télécharger le classeur Excel</button>
       </div>
     </section>
   </main>

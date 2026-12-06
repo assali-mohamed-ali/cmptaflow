@@ -17,8 +17,9 @@ from defusedxml.common import DefusedXmlException
 from PIL import Image, UnidentifiedImageError
 import pymupdf
 
+from app import document_adapters
 from app.contracts import Observation, Source
-from app.ingestion import IntakeError, MAX_JSON_BYTES, ingest_json
+from app.ingestion import IntakeError, MAX_JSON_BYTES, MAX_LINES, ingest_json
 
 
 MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
@@ -34,12 +35,14 @@ NS = {
 LINE_FIELDS = ("description", "quantity", "unit_price", "discount", "net", "vat_rate", "vat", "gross")
 AMOUNTS = ("net", "vat", "gross")
 LABELS = {
-    "/direction": ("role", "document"),
-    "/reference": ("reference", "facture"),
-    "/issued_on": ("date", "emission"),
-    "/currency": ("currency", "devise"),
-    "/supplier/name": ("supplier", "fournisseur"),
-    "/customer/name": ("customer", "client"),
+    "/direction": ("role", "document", "نوع"),
+    "/reference": ("reference", "facture", "رقم الفاتورة"),
+    "/issued_on": ("date", "emission", "التاريخ"),
+    "/currency": ("currency", "devise", "العملة"),
+    "/supplier/name": ("supplier", "fournisseur", "المورد"),
+    "/customer/name": ("customer", "client", "الحريف", "العميل"),
+    "/supplier/fiscal_id": ("identifiant fiscal fournisseur", "matricule fiscal fournisseur", "المعرف الجبائي للمورد"),
+    "/customer/fiscal_id": ("identifiant fiscal client", "matricule fiscal client", "المعرف الجبائي للحريف"),
     "/lines/0/description": ("description", "article"),
     "/lines/0/quantity": ("quantity", "quantite"),
     "/lines/0/unit_price": ("unit price", "prix unitaire"),
@@ -48,12 +51,12 @@ LABELS = {
     "/lines/0/vat_rate": ("vat rate", "taux tva"),
     "/lines/0/vat": ("line vat", "ligne tva"),
     "/lines/0/gross": ("line gross", "ligne ttc"),
-    "/totals/net": ("total net", "total ht"),
-    "/totals/vat": ("total vat", "total tva"),
-    "/totals/gross": ("total gross", "total ttc"),
+    "/totals/net": ("total net", "total ht", "المجموع دون الاداء"),
+    "/totals/vat": ("total vat", "total tva", "الاداء على القيمة المضافة"),
+    "/totals/gross": ("total gross", "total ttc", "المجموع مع الاداء"),
 }
-FIELD_BY_LABEL = {label: field for field, labels in LABELS.items() for label in labels}
 MONEY_FIELDS = {f"/lines/0/{field}" for field in LINE_FIELDS[1:]} | {f"/totals/{field}" for field in AMOUNTS}
+ARABIC_NUMERALS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫", "01234567890123456789.")
 
 
 def _put(items, field, value):
@@ -232,7 +235,7 @@ def _pdf_rows(body):
                 bounds = pymupdf.Rect(word[:4]) * page.rotation_matrix
                 words[tuple(word[5:7])].append((*bounds, word[4], "1.000"))
             extracted = _rows(words, width, height, index, "pdf")
-            if any(FIELD_BY_LABEL.get(_label(row["text"].partition(":")[0])) for row in extracted):
+            if any(field_path(row["text"].partition(":")[0]) for row in extracted):
                 rows.extend(extracted)
             else:
                 pixels = page.get_pixmap(dpi=144, alpha=False)
@@ -243,7 +246,47 @@ def _pdf_rows(body):
 
 
 def _label(value):
-    return "".join(letter for letter in unicodedata.normalize("NFKD", value.lower()) if not unicodedata.combining(letter)).strip()
+    return "".join(letter for letter in unicodedata.normalize("NFKD", value.lower().translate(ARABIC_NUMERALS))
+                   if not unicodedata.combining(letter) and unicodedata.category(letter) != "Cf").strip()
+
+
+FIELD_BY_LABEL = {_label(label): field for field, labels in LABELS.items() for label in labels}
+
+
+def field_path(raw):
+    label = _label(raw)
+    field = FIELD_BY_LABEL.get(label)
+    if field:
+        return field
+    numbered = re.fullmatch(r"(?:line|ligne|سطر) (\d{1,3}) (.+)", label)
+    if numbered and 1 <= int(numbered[1]) <= MAX_LINES:
+        aliases = {"ht": "net", "tva": "vat", "ttc": "gross", "الكمية": "quantity", "السعر": "unit_price",
+                   "الصافي": "net", "الاداء": "vat", "المجموع": "gross", "الوصف": "description"}
+        name = aliases.get(numbered[2], numbered[2])
+        if name in LINE_FIELDS:
+            return f"/lines/{int(numbered[1]) - 1}/{name}"
+    path = "/" + label.replace(".", "/")
+    if path in LABELS or re.fullmatch(r"/lines/(?:0|[1-9][0-9]{0,2})/[a-z_]+", path):
+        base = re.sub(r"^/lines/\d+/", "/lines/0/", path)
+        if base in LABELS and (not path.startswith("/lines/") or int(path.split("/")[2]) < MAX_LINES):
+            return path
+    return None
+
+
+def visible_value(field, raw):
+    value = raw.strip()
+    normalized = _label(value)
+    if field == "/direction":
+        return {"achat": "purchase", "vente": "sale", "شراء": "purchase", "بيع": "sale"}.get(normalized, normalized)
+    if field == "/currency" and normalized in ("tnd", "د.ت", "دينار تونسي"):
+        return "TND"
+    base = re.sub(r"^/lines/\d+/", "/lines/0/", field)
+    if base in MONEY_FIELDS:
+        value = normalized.replace(",", ".")
+        return value if re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", value) else None
+    if field == "/issued_on":
+        return value.translate(ARABIC_NUMERALS)
+    return value
 
 
 def _extract_rows(rows):
@@ -251,25 +294,22 @@ def _extract_rows(rows):
     anchors = {}
     for row in rows:
         label, colon, value = row["text"].partition(":")
-        field = FIELD_BY_LABEL.get(_label(label)) if colon else None
+        field = field_path(label) if colon else None
         if field is None or not value.strip():
             continue
         if field in anchors:
             raise IntakeError("The source contains a repeated invoice field")
-        value = value.strip()
-        if field == "/direction":
-            value = {"achat": "purchase", "vente": "sale"}.get(_label(value), value.lower())
-        if field in MONEY_FIELDS:
-            value = value.replace(",", ".")
-            if re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", value) is None:
-                value = None
+        value = visible_value(field, value)
         _put(items, field, value)
         anchors[field] = {key: row[key] for key in ("page", "box", "confidence", "method")}
     if items.get("currency") != "TND" or items.get("direction") not in ("purchase", "sale") or not items["lines"]:
         raise IntakeError("The source must visibly identify a TND invoice, its role and invoice lines")
+    if any(not line for line in items["lines"]):
+        raise IntakeError("The invoice line numbers contain a gap")
     totals = items.get("totals", {})
-    rate = items["lines"][0].get("vat_rate")
-    if rate is not None and totals.get("vat") is not None:
+    rates = [line.get("vat_rate") for line in items["lines"]]
+    rate = rates[0]
+    if rate is not None and all(value == rate for value in rates) and totals.get("vat") is not None:
         totals["vat_by_rate"] = [{"rate": rate, "value": totals["vat"]}]
         anchors["/totals/vat_by_rate/0/rate"] = anchors["/lines/0/vat_rate"]
         anchors["/totals/vat_by_rate/0/value"] = anchors["/totals/vat"]
@@ -287,6 +327,30 @@ def extract(body, kind):
         png, width, height = _image_page(body)
         return _extract_rows(_ocr(png, width, height, 1)) | {"kind": kind}
     raise IntakeError("Choose a supported file type")
+
+
+def ingest_document(body, kind, **scope):
+    """Return the normalized invoice plus its durable extraction snapshot."""
+    detected = document_adapters._format(body)
+    detected = "image" if detected in ("png", "jpeg") else detected
+    if kind != detected:
+        raise IntakeError("The uploaded bytes do not match the selected format")
+    if kind == "json":
+        return ingest_json(body, **scope), None
+    if kind == "xml":
+        try:
+            invoice = document_adapters.ingest_document(body, **scope)
+        except IntakeError:
+            # The namespaced ComptaFlow demo format retains its own labels.
+            snapshot = extract(body, kind)
+            return decode(snapshot, **scope), snapshot
+        try:
+            preview = body.decode("utf-8-sig")
+        except UnicodeError as error:
+            raise IntakeError("XML review requires UTF-8 text") from error
+        return invoice, {"method": "xml-profile", "kind": kind, "role": scope["expected_role"], "source": preview}
+    snapshot = extract(body, kind)
+    return decode(snapshot, **scope), snapshot
 
 
 def decode(extraction, *, case_id, client_id, document_id, expected_role=None):

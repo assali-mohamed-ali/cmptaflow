@@ -6,13 +6,14 @@ from io import BytesIO
 import re
 
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Alignment, Font, PatternFill
 
 from app.accounting import CHART
 
 
 SHEETS = ("Overview", "Verified invoices", "Journal", "Ledger", "Trial balance", "Statements", "Findings and audit")
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+TND_FORMAT = '#,##0.000;[Red](#,##0.000);0.000'
 
 
 def _append(sheet, values):
@@ -25,7 +26,7 @@ def _append(sheet, values):
         else:
             cell.value = value
         if isinstance(value, Decimal):
-            cell.number_format = "0.000"
+            cell.number_format = TND_FORMAT
 
 
 def _headings(sheet, names):
@@ -43,15 +44,15 @@ def build_workbook(*, period, analysis, expected, references, findings, decision
     overview, invoices, journal, ledger, trial, statements, history = (
         workbook.create_sheet(name) for name in SHEETS
     )
-    _headings(overview, ("Metric", "Value"))
-    _append(overview, ("Reporting period", period))
-    _append(overview, ("Status", "Provisional: opening balances and supporting ledgers missing"))
+    _headings(overview, ("Indicateur", "Valeur"))
+    _append(overview, ("Période comptable", period))
+    _append(overview, ("Statut", "Provisoire · Soldes d’ouverture et livres auxiliaires requis"))
     for summary in analysis.summaries:
         _append(overview, (summary.metric_code, Decimal(summary.value)))
 
     restored = restored or {}
     fields = sorted({field for values in restored.values() for field in values if field != "reference"})
-    _headings(invoices, ("Invoice", "Direction", "Disposition", "Net TND", "VAT TND", "Gross TND", "Evidence",
+    _headings(invoices, ("Facture", "Sens", "Disposition", "HT TND", "TVA TND", "TTC TND", "Preuves",
                          *(field.replace("_", " ").capitalize() for field in fields)))
     for item in expected:
         amounts = (item.totals.net, item.totals.vat, item.totals.gross) if item.exclusion_reason is None else (None, None, None)
@@ -61,9 +62,9 @@ def build_workbook(*, period, analysis, expected, references, findings, decision
             *(", ".join(value) if isinstance(value, list) else value for value in extra),
         ))
 
-    _headings(journal, ("Invoice", "Account", "Debit TND", "Credit TND", "Evidence"))
-    _headings(ledger, ("Account", "Invoice", "Debit TND", "Credit TND", "Movement balance TND"))
-    _headings(trial, ("Account", "Name", "Debit TND", "Credit TND", "Net movement TND"))
+    _headings(journal, ("Facture", "Compte", "Débit TND", "Crédit TND", "Preuves"))
+    _headings(ledger, ("Compte", "Facture", "Débit TND", "Crédit TND", "Solde des mouvements TND"))
+    _headings(trial, ("Compte", "Libellé", "Débit TND", "Crédit TND", "Mouvement net TND"))
     account_totals = defaultdict(lambda: [Decimal(0), Decimal(0)])
     for entry in analysis.entries:
         _append(journal, (
@@ -84,17 +85,19 @@ def build_workbook(*, period, analysis, expected, references, findings, decision
         raise ValueError("The workbook journal is not balanced")
     _append(trial, ("Total", None, debit_total, credit_total, debit_total - credit_total))
 
-    _headings(statements, ("Statement", "Measure", "Value"))
-    _append(statements, ("Balance sheet", "Completeness", "Opening balances and supporting ledgers required"))
+    _headings(statements, ("État", "Indicateur", "Valeur"))
+    _append(statements, ("Bilan", "Périmètre", "Soldes d’ouverture et livres auxiliaires requis"))
     sales = sum((item.totals.net for item in expected if item.direction == "sale" and item.exclusion_reason is None), Decimal(0))
     purchases = sum((item.totals.net for item in expected if item.direction == "purchase" and item.exclusion_reason is None), Decimal(0))
-    _append(statements, ("Income statement", "Invoice-only revenue TND", sales))
-    _append(statements, ("Income statement", "Invoice-only purchases TND", purchases))
-    _append(statements, ("Income statement", "Invoice-only profit TND", sales - purchases))
-    _append(statements, ("VAT", "Input VAT TND", account_totals["4456"][0]))
-    _append(statements, ("VAT", "Output VAT TND", account_totals["4457"][1]))
+    _append(statements, ("Compte de résultat", "Produits facturés TND", sales))
+    _append(statements, ("Compte de résultat", "Achats facturés TND", purchases))
+    _append(statements, ("Compte de résultat", "Résultat sur factures TND", sales - purchases))
+    _append(statements, ("TVA", "TVA déductible TND", account_totals["4456"][0]))
+    _append(statements, ("TVA", "TVA collectée TND", account_totals["4457"][1]))
 
-    _headings(history, ("Type", "Event or rule", "Status", "Reference or digest", "Time", "Evidence"))
+    _append(statements, ("TVA", "TVA nette TND", account_totals["4457"][1] - account_totals["4456"][0]))
+
+    _headings(history, ("Type", "Événement ou règle", "Statut", "Référence ou empreinte", "Date et heure", "Preuves"))
     resolved = {value.finding_id: value for value in decisions}
     for finding in findings:
         _append(history, (
@@ -102,6 +105,17 @@ def build_workbook(*, period, analysis, expected, references, findings, decision
         ))
     for event in audit:
         _append(history, ("Audit", event["event"], event["version"], event["digest"], event["at"], None))
+    for sheet in workbook:
+        sheet.auto_filter.ref = sheet.dimensions
+        for column in sheet.columns:
+            width = max(len(str(cell.value or "")) for cell in column)
+            sheet.column_dimensions[column[0].column_letter].width = min(54, max(18, width + 3))
+            for cell in column[1:]:
+                if isinstance(cell.value, str) and len(cell.value) > 50:
+                    cell.alignment = Alignment(wrap_text=True, vertical="top")
+    for cell in trial[trial.max_row]:
+        cell.font = Font(bold=True, color="173B31")
+        cell.fill = PatternFill("solid", fgColor="DCEDE3")
     buffer = BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()

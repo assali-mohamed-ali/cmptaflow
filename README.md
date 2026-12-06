@@ -1,40 +1,74 @@
 # ComptaFlow AI
 
-A local-first invoice analysis workflow for INSIGHT 2.0.
+ComptaFlow is a local-first accounting assistant for the expert-comptable.
+Managed companies and their accounting dossiers live in the expert's workspace.
+**L’IA prépare. Le code vérifie. L’expert-comptable décide.**
 
-## Run the local workspace
+## Run the workspace
 
-Run from the repository root using Python 3.12.10. Set `COMPTAFLOW_STORAGE_KEY`
-to a base64-encoded 32-byte key. Keep the same key when restarting against the
-same database and store it separately from the repository. For a new synthetic
-database you can initialize the current PowerShell session with
-`$env:COMPTAFLOW_STORAGE_KEY = python -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"`.
+Use Python 3.12, Ollama 0.40.21 with `qwen2.5:7b`, Poppler (`pdfinfo`,
+`pdftotext`, `pdftocairo`), and Tesseract with `eng`, `fra`, and `ara`.
+Keep Ollama on `127.0.0.1:11434` and the workspace on `127.0.0.1:8765`.
 
-```powershell
-python -m pip install -r requirements.txt
-python -m app.web provision demo client client
-python -m app.web provision demo accountant reviewer
-python -m app.web serve
+### Linux
+
+On Ubuntu 24.04, start Ollama and run:
+
+```bash
+bash scripts/setup-local.sh
+export COMPTAFLOW_STORAGE_KEY="$(cat data/storage.key)"
+.venv/bin/python -m app.web provision cabinet-demo expert-demo
+unset COMPTAFLOW_STORAGE_KEY
+bash scripts/start-local.sh
+bash scripts/check-local.sh
+bash scripts/stop-local.sh
 ```
 
-Open [the local workspace](http://127.0.0.1:8765) and use a provisioned session
-token. The client can create a synthetic case and attach purchase and sales JSON
-invoices. Use `fixtures/purchase-invoice.json` and `fixtures/sale-invoice.json`
-for the shortest path. The reviewer can compare original sources and revisions, correct
-fields, approve exact revisions, screen and disposition fraud findings, and
-review the protected projection, and approve the exact model request. After
-validation, the reviewer can preview and release a seven-sheet workbook.
-Case changes and audit events share a
-database transaction. The demo database defaults to `data/demo.sqlite3`.
+### Windows
 
-The adapter also accepts native PDFs, scanned PDFs, PNG/JPEG images, the
-ComptaFlow XML format, and a restricted UBL 2.1 demo profile. Run
-`python -m scripts.render_invoice_fixtures data/fixtures` for the synthetic PDF
-and image examples. The two XML examples are in `fixtures/`. The image adapters
-read the demonstrated English and French labeled layouts. Reviewers can select
-a source field to highlight its position on the original page.
-Put Poppler (`pdfinfo`, `pdftotext`, `pdftocairo`) and Tesseract with the
-required language data on PATH for real PDF and OCR tests.
+Install Ollama, Poppler, and Tesseract with all three language packs. Add
+Poppler and Tesseract to PATH for the shell that starts the app. If using
+portable builds, set `TESSDATA_PREFIX` to the folder containing the trained
+data. Start Ollama and pull `qwen2.5:7b`.
+
+```powershell
+.\scripts\local.ps1 setup
+$env:COMPTAFLOW_STORAGE_KEY = (Get-Content data/storage.key -Raw).Trim()
+& .\.venv\Scripts\python.exe -m app.web provision cabinet-demo expert-demo
+Remove-Item Env:COMPTAFLOW_STORAGE_KEY
+.\scripts\local.ps1 start
+.\scripts\local.ps1 check
+.\scripts\local.ps1 stop
+```
+
+The PowerShell commands accept `-Port` for an alternate loopback port.
+Set `COMPTAFLOW_VENV_PYTHON` to an existing virtual environment's Python
+to reuse it. The application setup preserves the storage key. When importing
+an existing SQLite file, supply its original `COMPTAFLOW_STORAGE_KEY` before
+first setup. Keep a private backup of the key separately from the database.
+
+Open the workspace with the expert token printed by local provisioning.
+Create a company, select a reporting period, and enter an instruction.
+Upload one or more JSON/XML/PDF/PNG/JPEG files per batch and review the
+per-file results. Use `fixtures/purchase-invoice.json` and
+`fixtures/sale-invoice.json` for a short accounting example.
+Generate synthetic scanned and image fixtures with
+`python -m scripts.render_invoice_fixtures data/fixtures`.
+
+`/health` checks liveness. `/health/readiness` checks SQLite, OCR tools and
+languages, the installed Ollama model digest, and agent readiness, returning
+503 when a required component fails. The optional cloud status reflects
+credential configuration. Successful inference requires a separate probe.
+
+### Upgrade an existing database
+
+Back up the SQLite database, any SQLite WAL and checkpoint files, and the
+storage key. Setup applies schema v3, which creates expert credentials and
+company assignments. Legacy tokens cannot authenticate. A trusted operator
+provisions a new expert, creates the intended company in the UI, then runs
+`python -m app.web adopt-legacy WORKSPACE EXPERT COMPANY_ID CASE_ID` with the
+same storage key. Assignment verifies the encrypted request and preserves the
+historic encryption scope for all dossier records.
 
 ## XML invoice profiles
 
@@ -51,8 +85,7 @@ and the demo workspace.
 
 The local model runs through Ollama. The approved cloud envelope contains
 minimized pseudonymous invoice fields and accounting facts and goes to Groq
-only after review. The reviewer can authorize invoice reference restoration on
-the laptop. The workbook marks statements provisional because opening balances
+only after review. The expert can authorize individual identity fields for local restoration. The workbook marks statements provisional because opening balances
 and supporting ledgers are outside the demo.
 
 ## Run tests
@@ -61,11 +94,42 @@ and supporting ledgers are outside the demo.
 python -m unittest discover -s tests
 ```
 
-Set `COMPTAFLOW_REQUIRE_LIVE_OCR=1` to require the live OCR test.
+Set `COMPTAFLOW_REQUIRE_LIVE_OCR=1` with Poppler and English Tesseract data
+available for mandatory OCR integration tests. The Linux CI job installs French
+and Arabic data as well and checks all three packs.
+
+To rehearse the synthetic browser flow, install `playwright-core@1.65.2`
+with Node.js 20 or newer and make the installation available on `NODE_PATH`. Run
+`python -m scripts.run_browser_acceptance --browser /path/to/chromium` with
+Ollama, Poppler and Tesseract available. Node is needed only for browser acceptance. The script uses an isolated
+case, simulated expert clicks and a verified seven-sheet workbook under
+`data/browser-acceptance`.
+
+## Local coordinator
+
+Assisted intake and parser routing are enabled by default. Ollama selects
+the intent and an eligible extraction tool, and the server checks the tool
+against the detected file signature. Document evidence stays local. A model
+suggestion remains a proposed value until the expert corrects and verifies
+the invoice.
+
+| Instruction | Completion |
+| --- | --- |
+| Verify an invoice | Exact revision verification. One invoice direction suffices. |
+| Investigate duplicates or RIB changes | Fraud findings and expert dispositions using company history. |
+| Prepare an accounting report | Verification, fraud, privacy, approved inference, independent validation and exact Excel release. |
+
+The bounded LangGraph coordinator resumes after uploads and expert decisions.
+Its checkpoints are encrypted and its operations are recorded with the
+dossier. The expert can suspend automatic resumption or use deterministic
+intake as a fallback. Ollama failure is reported locally. Groq uses an
+explicit provider choice, exact request approval and separate send action.
+Bank information and raw sources stay local. The expert can authorize
+restoration of individual identity fields after validated analysis.
 
 ## Demo runtime
 
-Use Python 3.12.10 from the repository root. The probe uses the Python standard
+Use Python 3.12 from the repository root. The reference interpreter is 3.12.10. The probe uses the Python standard
 library. Runtime pins are in `config/demo.toml`.
 
 | Check | Setup | Run |

@@ -92,10 +92,10 @@ def approve(invoice, *, expected_revision, expected_digest, reviewer):
     )
 
 
-def require_verified(invoices, approvals, *, case_id, client_id):
+def require_verified(invoices, approvals, *, case_id, client_id, required_roles=(Direction.PURCHASE, Direction.SALE)):
     invoices = tuple(invoices)
-    if not {Direction.PURCHASE, Direction.SALE}.issubset({item.direction for item in invoices}):
-        raise ValueError("Purchase and sales invoices are required")
+    if not invoices or not set(required_roles).issubset({item.direction for item in invoices}):
+        raise ValueError("The task's required invoices are missing")
     if any((item.case_id, item.client_id) != (case_id, client_id) for item in invoices):
         raise ValueError("Invoice belongs to another case")
     expected = {(item.id, item.revision): invoice_digest(item) for item in invoices}

@@ -8,11 +8,18 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import sqlite3
+import subprocess
+from urllib.request import ProxyHandler, build_opener
 from socketserver import ThreadingMixIn
 from wsgiref.simple_server import WSGIServer, make_server
 
 from cryptography.exceptions import InvalidTag
 
+from app import model_dispatch
+from app.agent import Agent, assess_intake, choose_parser
+from app.document_adapters import _format
 from app.document_formats import MAX_DOCUMENT_BYTES
 from app.local_agent import TOOLS
 from app.verification import _encode
@@ -55,11 +62,22 @@ def _token(environ):
 
 def _api(workflow, environ, method, path):
     token = _token(environ)
+    if path == "/api/companies":
+        if method == "GET":
+            return workflow.list_companies(token)
+        if method == "POST":
+            return {"id": workflow.create_company(token, **_json_body(environ, "name"))}
     if path == "/api/cases":
         if method == "GET":
             return workflow.list_cases(token)
         if method == "POST":
-            return {"id": workflow.create_case(token, **_json_body(environ, "request", "period"))}
+            payload = _json_body(environ, "request", "period", "company_id")
+            companies = workflow.list_companies(token)
+            if not isinstance(payload["company_id"], str) or payload["company_id"] not in {row["id"] for row in companies}:
+                raise AccessDenied("Company is unavailable")
+            if environ.get("HTTP_X_AGENT_INTAKE") != "0":
+                payload["assessed_intent"] = assess_intake(payload["request"], payload["period"])
+            return {"id": workflow.create_case(token, **payload)}
     case_match = CASE_PATH.fullmatch(path)
     if case_match is None:
         raise LookupError("Route is unavailable")
@@ -69,6 +87,10 @@ def _api(workflow, environ, method, path):
     if method == "GET" and action == "plan":
         snapshot = workflow.snapshot(token, case_id)
         return {"plan": snapshot["plan"], "tools": [asdict(tool) for tool in TOOLS.values()]}
+    if method == "GET" and action == "agent":
+        return Agent(workflow).status(token, case_id)
+    if method == "POST" and action == "agent":
+        return Agent(workflow).advance(token, case_id, **_json_body(environ, "expected_version", "provider"))
     if method == "GET" and action == "audit":
         return workflow.audit(token, case_id)
     if method == "GET" and action == "fraud":
@@ -88,9 +110,17 @@ def _api(workflow, environ, method, path):
     if method == "POST" and action == "documents":
         version = int(environ.get("HTTP_X_CASE_VERSION", "0"))
         role = environ.get("HTTP_X_DOCUMENT_ROLE")
-        kind = environ.get("HTTP_X_DOCUMENT_FORMAT", "json")
         body = _body(environ, MAX_DOCUMENT_BYTES)
-        return {"id": workflow.upload_document(token, case_id, expected_version=version, body=body, role=role, kind=kind)}
+        current = workflow.snapshot(token, case_id)
+        if current["version"] != version or current["state"] not in ("intake", "review"):
+            raise Conflict("Refresh the case before assigning an extraction tool")
+        detected = _format(body)
+        kind = "image" if detected in ("png", "jpeg") else detected
+        selected = None
+        if environ.get("HTTP_X_AGENT_ROUTING") != "0":
+            selected = choose_parser(kind, kind)
+        invoice_id = workflow.upload_document(token, case_id, expected_version=version, body=body, role=role, kind=kind)
+        return {"id": invoice_id, "agent_tool": selected}
     if method == "POST" and action == "verify":
         payload = _json_body(environ, "expected_version")
         return {"version": workflow.complete_verification(token, case_id, **payload)}
@@ -146,6 +176,39 @@ def _api(workflow, environ, method, path):
     raise LookupError("Route is unavailable")
 
 
+def readiness(workflow):
+    checks = {"storage": False, "ocr": False, "local_model": False}
+    try:
+        with workflow._transaction() as db:
+            db.execute("SELECT 1").fetchone()
+        checks["storage"] = True
+    except sqlite3.Error:
+        pass
+    try:
+        langs = subprocess.run(
+            [os.environ.get("TESSERACT_CMD") or "tesseract", "--list-langs"],
+            capture_output=True, timeout=3, check=True,
+        ).stdout.splitlines()
+        checks["ocr"] = {b"eng", b"fra", b"ara"}.issubset(langs) and all(
+            shutil.which(binary) for binary in ("pdfinfo", "pdftotext", "pdftocairo")
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        config = model_dispatch.load_config()["ollama"]
+        opener = build_opener(model_dispatch._NoRedirect(), ProxyHandler({}))
+        with opener.open("http://127.0.0.1:11434/api/tags", timeout=3) as result:
+            models = json.load(result)["models"]
+        checks["local_model"] = any(
+            (model["name"], model["digest"]) == (config["model"], config["digest"]) for model in models
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    checks["agent"] = all(checks.values())
+    checks["cloud"] = "configured_unverified" if os.environ.get("GROQ_API_KEY") else "disabled"
+    return checks
+
+
 def make_app(workflow):
     def application(environ, start_response):
         method, path = environ["REQUEST_METHOD"], environ["PATH_INFO"]
@@ -153,7 +216,14 @@ def make_app(workflow):
         content_type = "application/json; charset=utf-8"
         download = []
         try:
-            if method == "GET" and path == "/":
+            if method == "GET" and path == "/health":
+                body = b'{"status":"alive"}'
+            elif method == "GET" and path == "/health/readiness":
+                checks = readiness(workflow)
+                if not checks["agent"]:
+                    status = "503 Service Unavailable"
+                body = json.dumps(checks).encode()
+            elif method == "GET" and path == "/":
                 body = (ASSETS / "index.html").read_bytes()
                 content_type = "text/html; charset=utf-8"
             elif method == "GET" and path == "/workspace.js":
@@ -196,12 +266,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path("data/demo.sqlite3"))
     modes = parser.add_subparsers(dest="mode", required=True)
+    modes.add_parser("check")
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--pid-file", type=Path)
     provision = modes.add_parser("provision")
-    provision.add_argument("client")
+    provision.add_argument("workspace")
     provision.add_argument("actor")
-    provision.add_argument("role", choices=("client", "reviewer", "worker"))
+    adopt = modes.add_parser("adopt-legacy")
+    adopt.add_argument("workspace")
+    adopt.add_argument("expert")
+    adopt.add_argument("company_id")
+    adopt.add_argument("case_id")
     args = parser.parse_args()
     try:
         key = base64.b64decode(os.environ.get("COMPTAFLOW_STORAGE_KEY", ""), validate=True)
@@ -211,11 +287,26 @@ def main():
         parser.error("COMPTAFLOW_STORAGE_KEY must be a base64-encoded 256-bit key")
     args.db.parent.mkdir(parents=True, exist_ok=True)
     workflow = Workflow(args.db, key)
+    if args.mode == "check":
+        with workflow._transaction() as db:
+            case = db.execute("SELECT * FROM cases LIMIT 1").fetchone()
+            if case is not None:
+                workflow._request(case)
+        print("Storage is readable.")
+        return
     if args.mode == "provision":
-        print(workflow.provision(client_id=args.client, actor=args.actor, role=args.role))
+        print(workflow.provision(workspace=args.workspace, actor=args.actor))
+        return
+    if args.mode == "adopt-legacy":
+        workflow.adopt_legacy_dossier(
+            workspace=args.workspace, expert=args.expert, company_id=args.company_id, case_id=args.case_id,
+        )
+        print("Legacy dossier assigned to the authorized company.")
         return
     with make_server("127.0.0.1", args.port, make_app(workflow), server_class=WorkspaceServer) as server:
         print(f"ComptaFlow workspace at http://127.0.0.1:{server.server_port}", flush=True)
+        if args.pid_file:
+            args.pid_file.write_text(str(os.getpid()), encoding="ascii")
         server.serve_forever()
 
 

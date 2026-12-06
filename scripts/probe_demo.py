@@ -181,8 +181,9 @@ def main():
     try:
         with (ROOT / "config/demo.toml").open("rb") as file:
             config = tomllib.load(file)
-        if platform.python_version() != config["python_version"]:
-            raise ProbeError(f"Expected Python {config['python_version']}.")
+        supported = tuple(config["python_version"].split(".")[:2])
+        if platform.python_version_tuple()[:2] != supported:
+            raise ProbeError(f"Expected Python {'.'.join(supported)}.")
         probes[check](config)
     except ProbeError as error:
         parser.exit(1, f"FAIL: {error}\n")

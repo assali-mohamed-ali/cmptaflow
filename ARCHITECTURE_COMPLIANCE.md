@@ -1,59 +1,74 @@
 # ComptaFlow architecture and acceptance
 
-Audit date 2026-12-06, Africa/Tunis. Baseline GitHub main `be389d5`. Changes and verification use the local `architecture/local-acceptance` branch and synthetic fixtures. API routes below are relative to `/api/cases/{case_id}` unless specified.
+The expert-comptable is the sole interactive business actor. A company is a managed accounting entity. An expert belongs to a workspace and may open only dossiers linked to companies for which that expert holds access. The agent runs in that authorized context and has a restricted tool set. The initial branch head was `2831ba7` on PR #29 and the main baseline was `c314b0a`.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-  Intake[Browser intake and upload] --> Parse[Bounded local parsing and OCR]
-  Parse --> Review[Accountant compares, corrects and approves exact revisions]
-  Parse -. Uncertain sourced value .-> Candidate[Optional Ollama source candidate]
-  Candidate --> Review
-  Review --> Token[Local tokenization and encrypted revision map]
-  Token --> Fraud[Authorized local identity checks and fraud dispositions]
-  Fraud --> Privacy[Minimize and scan exact provider envelope]
-  Privacy --> Approval[Human approval of digest, mode and destination]
-  Approval --> Local[Loopback Ollama]
-  Approval --> Cloud[Groq receives approved pseudonymous synthetic payload]
-  Local --> Validate[Independent validation against deterministic accounting]
-  Cloud --> Validate
-  Validate --> Restore[Restore only selected fields from the matching local map]
-  Restore --> Workbook[Build and preview provisional seven-sheet workbook]
-  Workbook --> Release[Human report and exact digest release approvals]
-  Release --> Download[Scoped Excel download]
+    Expert[Expert-comptable] --> Workspace[Authorized workspace and companies]
+    Workspace --> Dossier[Company dossier and expert instruction]
+    Dossier --> Intake[Ollama classifies the deliverable]
+    Dossier --> Route[Ollama routes verified file signatures]
+    Route --> Parser[Deterministic local extraction and normalization]
+    Intake --> Graph[Bounded LangGraph with encrypted checkpoints]
+    Parser --> Graph
+    Graph --> Review[Expert verifies exact invoice revisions]
+    Review --> Intent{Approved scope of work}
+    Intent -->|Invoice review| Verified[Verified invoices]
+    Intent -->|Fraud or full report| Fraud[Local tokenization and company-scoped fraud checks]
+    Fraud --> Decisions[Expert records dispositions]
+    Decisions -->|Fraud review| Findings[Reviewed findings]
+    Decisions -->|Full report| Minimize[Deterministic minimization and exact payload scan]
+    Minimize --> Approve[Expert approves digest, destination and restoration choices]
+    Approve --> Ollama[Local Ollama]
+    Approve --> Send[Separate expert send for optional Groq]
+    Ollama --> Validate[Independent Decimal accounting validation]
+    Send --> Validate
+    Validate --> Restore[Restore approved fields locally]
+    Restore --> Workbook[Provisional seven-sheet workbook]
+    Workbook --> Release[Expert approves and releases exact bytes]
+    Release --> Download[Authorized Excel download]
 ```
+
+The graph observes the current version, requests a structured Ollama action when several actions qualify, validates it, then runs a bounded business command or pauses. Single permitted transitions are deterministic. The expert writes revision approvals, fraud dispositions, privacy approvals, model and restoration approval, explicit cloud dispatch, workbook approval and release. The graph records operations and their versions without storing internal model reasoning.
+
+Schema v3 adds workspace, expert session, company access and dossier routing tables. Each workflow operation starts with expert authentication and checks the authorized dossier before decrypting it. New dossiers bind their company ID into encryption. Migration preserves the old internal scope for historical ciphertext, hashes, pseudonyms and checkpoints. Old tokens cannot authenticate. A trusted local operator explicitly assigns each legacy dossier after authenticating its encrypted request. Fraud history uses the dossier’s assigned company independently of its historic encryption scope.
+
+## Executable tools
+
+| Capability | Execution and authority |
+| --- | --- |
+| Plan intake, parse JSON, parse XML, extract PDF, extract image | Ollama chooses the intent and proposes the parser. `assess_intake`, `choose_parser` and `Workflow.upload_document` bind those decisions to the request and real signature. |
+| Normalize invoice, inspect missing fields | Typed deterministic adapters and `local_agent.plan` prepare invoice values, evidence and clarification. |
+| Request human verification | The agent interrupts at `invoice_verification`. The expert approves the exact revision via the scoped API. |
+| Pseudonymize, screen fraud | `Workflow.screen_fraud` creates the encrypted local map and compares only company history. The expert records dispositions. |
+| Scan privacy, prepare analysis, request approval | `Workflow.prepare_privacy` and `prepare_analysis` minimize and check exact bytes. The graph pauses for digest, destination and restoration approval. |
+| Dispatch local and cloud analysis | Local dispatch can run after expert approval. Cloud requires the separate expert send even after approval. The gateway binds dispatch to exact bytes and an approved destination. |
+| Validate analysis, restore fields, generate workbook | Deterministic accounting validates the reply. Workbook preparation restores only the approved fields and builds the seven sheets. |
+| Request report approval, release workbook | The agent pauses for both expert decisions. Release and download share the approved digest and company authorization. |
 
 ## Traceability matrix
 
-| Requirement | Implementation | API | Frontend | Automated test | Live or manual evidence | Status |
+Dossier API paths below are relative to `/api/cases/{id}`.
+
+| Requirement | Implementation | API | Frontend | Test | Live evidence | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| Request, plan, documents and clarification | `local_agent.plan/TOOLS`, `ingestion.plan_intake`, `Workflow.create_case/snapshot` | `POST /api/cases`, `GET /`, `GET /plan` | Case form, missing roles, clarification | `LocalAgentTests.test_plan_requests_missing_role_and_uses_local_default`, `WorkflowTests.test_browser_api_upload_and_reviewer_route` | Chromium created a case and attached missing roles. Model-independent coordinator exposes a read-only contract registry. Autonomous multi-tool planning remains unverified and the browser keeps human-driven stage navigation. | PARTIAL |
-| Deterministic extraction and normalization | `Workflow.upload_document`, `document_formats.extract/decode`, `document_adapters.ingest_document`, `xml_ingestion.ingest_xml` | `POST /documents`, `GET /invoices/{id}`, `GET /invoices/{id}/page/{n}` | Upload control, source comparison, page highlighting | `test_document_formats`, `test_document_adapters`, `test_xml_ingestion` | Browser uploads reached review for JSON, ComptaFlow XML, UBL/TEIF-style fixture, CII, native PDF, scanned PDF, PNG, and French JPEG. Visual sources opened as PNG previews. | PASS |
-| Local LLM assistance | `local_agent.propose`, `Workflow.suggest_correction` | `POST /invoices/{id}/suggest` | Reviewer-only source candidate button | `LocalAgentTests.test_candidate_requires_exact_visible_value_and_does_not_edit` | Live Ollama returned the exact value and evidence for a seeded uncertain synthetic field. The end-to-end browser candidate test on a naturally ambiguous uploaded scan remains unverified. | PARTIAL |
-| Human correction and exact invoice approval | `Workflow.inspect_invoice/correct_invoice/approve_invoice/complete_verification` | Invoice detail, `/correct`, `/approve`, `POST /verify` | Side-by-side source and revision review | `WorkflowTests.test_restart_scope_encryption_and_approval_invalidation` | Chromium corrected a source reference and reapproved the changed revision before continuing. | PASS |
-| Local mapping before identity-dependent fraud | `privacy.local_identity_map`, `Workflow.screen_fraud/complete_fraud_review`, `fraud_history.screen_history` | `/fraud`, `/fraud/disposition`, `/fraud/complete` | Fraud evidence and dispositions | `WorkflowTests.test_screening_loads_verified_history_from_the_same_client`, `test_fraud_history`, restoration ordering test | Local browser traversed the stage. Automated tests exercise findings, same-client history, and persisted exclusions. | PASS |
-| Final minimization and explicit provider approval | `Workflow.prepare_privacy/approve_privacy/prepare_analysis/approve_analysis`, `model_dispatch.make_request`, `privacy._scan` | `/privacy`, `/privacy/approve`, `/analysis`, `/analysis/approve` | Projection, destination and digest previews | `test_privacy`, `test_provider_request`, `test_model_modes_reservation_retry_and_digest_bound_workbook` | Browser reviewed both the projection and the exact local request. Cloud byte equality and forbidden sends were verified under simulated transport. | PASS |
-| Execute real local model | `Workflow.run_analysis`, `model_dispatch.send` | `POST /analysis/run` | Send approved request | `test_model_modes_reservation_retry_and_digest_bound_workbook` | Live loopback Ollama completed the browser case and passed result validation. | PASS |
-| Execute real cloud model | Same dispatch, pinned Groq `openai/gpt-oss-20b` | `POST /analysis/run` | Cloud mode with fresh human approval | `test_model_modes_reservation_retry_and_digest_bound_workbook` | Approved synthetic probe with supplied credential returned HTTP 403. A successful end-to-end Groq run remains unverified. | BLOCKED |
-| Independent result and accounting validation | `analysis_validation.validate_result`, `accounting.compute_totals/post_invoice`, `reports.build_workbook` | `POST /analysis/run`, `POST /workbook` | Analysis status, workbook preview | `test_analysis_validation`, `test_contracts`, `test_invoice_smoke` | Browser downloaded a workbook after live local validation. Financial statements remain provisional. | PASS |
-| Individually authorized restoration | `Workflow.approve_analysis/prepare_workbook`, `privacy.identity_fields` | `POST /analysis/approve`, `POST /workbook` | Separate choices for reference, supplier/customer names and fiscal IDs | `test_restoration_is_individually_authorized_and_local` | Browser restored the selected reference. Tests verified that selecting a supplier name leaves reference, customer name and fiscal IDs out, and that bank restoration is rejected. | PASS |
-| Exact workbook approval, release and download | `Workflow.approve_workbook/release_workbook/download_workbook` | `/workbook/approve`, `/workbook/release`, `/workbook/download` | Preview, approve, release and download | `test_model_modes_reservation_retry_and_digest_bound_workbook`, `test_modified_encrypted_workbook_is_rejected_after_release` | Chromium downloaded the approved workbook after both gates. | PASS |
+| A · Full accounting report | `Agent`, `Workflow`, Decimal accounting, `reports` | `/agent`, `/analysis`, `/workbook` | Report review, release and download | Workbook integrity, report oracle and browser runner | Windows and Ubuntu Chromium imported scanned and native PDFs plus JSON, rejected one malformed file without discarding the others, excluded a verified duplicate and reached the approved download using live Ollama. | PASS |
+| B · Invoice verification | Intent-specific plan and one-direction verification | `/documents`, `/invoices/{id}/approve`, `/agent` | Source evidence and candidate | `test_agent`, `test_local_agent`, browser runner | French JPEG produced an evidence-linked 200.000 TND candidate and reached verification. | PASS |
+| C · Fraud-only work | Company-scoped history, findings and dispositions | `/fraud`, `/fraud/disposition` | Fraud panel and evidence | `test_fraud_history`, `test_workflow`, browser runner | Chromium on both platforms found a duplicate and a change of RIB using synthetic company history. The fraud-only workflow completed after both expert decisions. | PASS |
+| D · Missing information and batch intake | Bounded intake plan, safe format routing, per-file outcomes | `POST /documents`, `/agent` | Clarification, batch upload and auto-resume | `test_agent`, real OCR and browser runner | Browser resumed after missing documents were uploaded. | PASS |
+| E · Expert and company isolation | Workspace, grants, dossier-scope joins and authenticated storage | `/api/companies`, all dossier routes | Managed company and dossier chooser | `test_migration`, `test_workflow` | A database created by the actual `2831ba7` code migrated with its original ciphertext and audit actor unchanged. A second expert received HTTP 403 for the dossier and workbook; eight variants reached review for the authorized expert. | PASS |
+| F · Recovery and single dispatch | Encrypted checkpoints, execution lock, dispatch reservation | `/agent`, `/analysis/recover` | Pending decisions and recovery control | `test_agent`, dispatch recovery and tamper tests | Restarted the Windows application at the invoice verification gate. The same run resumed to privacy approval with one fraud write. A simulated interrupted cloud transport was never resent. | PASS |
+| G · Groq live acceptance | Exact-byte cloud gateway with privacy scan and explicit send | `/analysis/approve`, `/analysis/run` | Explicit cloud send | Simulated exact-byte transport, stale approval and retry tests | Both the model listing and the approved synthetic structured chat request for `openai/gpt-oss-20b` returned HTTP 403 and a plain-text response. No successful Groq response could be validated. | BLOCKED |
+| Linux operation | Native Bash scripts, Linux process identity, readiness probes | `/health`, `/health/readiness` | Loopback workspace | Ubuntu 24.04, real OCR and simulated model readiness | Ubuntu 24.04 ran all 81 tests with real OCR. Bash setup preserved the existing key and passed start, readiness and stop. The full Chromium workflow passed against native Linux Ollama 0.40.21 with Qwen2.5 7B on the RTX 5050 GPU. | PASS |
+| Windows operation | PowerShell lifecycle and ACL-protected key | `/health`, `/health/readiness` | Loopback workspace | Windows regression, live OCR and browser runner | Windows ran all 81 tests with real OCR. Setup, start, readiness, stop and restart passed on the local host, and Windows Chromium completed the live Ollama rehearsal. | PASS |
+| Individual identity restoration | Encrypted maps, consent bound to provider request and workbook | `/analysis/approve`, `/workbook` | Five separate checkboxes | Each field on its own, all fields together, and forbidden fields | Browser restored a selected reference after real validated local inference. | PASS |
 
-## Negative acceptance and regression
+Automated browser clicks represent synthetic expert decisions. The workbook uses the configured demo chart and marks the financial statements provisional. Its oracle requires TND purchase HT/TVA/TTC of 100/19/119, sales of 200/38/238, 357 in both debit and credit, 100 invoice-based profit and 19 net VAT. The seven sheet identifiers are stable. Formula-like content is written as text.
 
-| Condition | Observed outcome |
-| --- | --- |
-| Missing roles, malformed documents, unsafe XML | Checklist required missing roles. Malformed and oversized inputs and XML containing a DTD were rejected by ingestion tests. |
-| Incorrect totals and duplicates | Rules flagged them. An unresolved blocking discrepancy prevented progression and excluded amounts stayed out of the final projection. |
-| Abnormal amounts, supplier behavior, bank changes | Synthetic history tests raised the relevant findings with scoped evidence and checked insufficient history. |
-| Cross-client access, stale approvals, audit write failure | Access and version checks rejected unsafe operations. A failed audit write rolled back the state change. |
-| Privacy collision, premature dispatch, invalid analysis | Tests rejected canary collisions, unapproved dispatch, foreign evidence and fabricated balanced postings. |
-| Timeout, restart and retry | Tests covered uncertainty after transport failure and recovery of an interrupted committed reservation. No automatic resend occurred. |
-| Unauthorized identity fields | A client could not approve restoration, and a reviewer could not select bank IDs. |
-| Formula-like cell content and workbook tampering | Workbook tests preserved formula-like content as text and rejected modified ciphertext after approval and release. |
-| Encrypted restart persistence | Reopened cases retained correction history and valid approvals. Tests checked that selected raw values and session tokens were absent from database bytes. |
+The privacy boundary keeps originals, direct identities, bank data, source excerpts and encryption material local. The cloud envelope contains minimized pseudonymous accounting data. Structured local privacy and exact byte scanning run in the workspace. The standalone anonymization service from the earlier API guide has no role in this execution path.
 
-**Regression**: 68 tests passed with `COMPTAFLOW_REQUIRE_LIVE_OCR=1`, Poppler and Tesseract enabled. The synthetic Chromium run took 17.2 seconds including the eight format uploads and live local Excel release. Groq remained blocked by HTTP 403.
+Linux CI tests a simulated Ollama readiness endpoint separately from live native inference. The complete local suites passed 81 tests per platform with real OCR. The standalone Windows CI regression runs without requiring OCR dependencies.
 
-**Remaining architecture work**: The tool registry describes typed operations but does not expose a free-running model tool executor. Intake uses deterministic request interpretation and a local-mode recommendation. Source candidates are limited to evidence-backed values in supported visual layouts. The two raster parser implementations still coexist and require a future consolidation if all historic labelled layouts must be accepted by the same browser path.
+The regression suite covers unauthorized tools, actor spoofing, injected document text, invalid actions, stale invoice and model approvals, privacy bypass, out-of-scope downloads and restoration, tampered workbooks, concurrent runs and bounded execution.
