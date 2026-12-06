@@ -689,3 +689,5 @@ body.simple-mode #approveAnalysis>details {margin:8px 0;}
 body.simple-mode #reportSecondary {margin:0;}
 @media(min-width:1101px){body.simple-mode.hv2-mode .surface,body.simple-mode.report-mode .surface{grid-template-columns:minmax(0,1fr) 260px;}}
 @media(max-width:560px){body.simple-mode #privacyPanel dl>div,body.simple-mode #analysisSummary>div,body.simple-mode #reportSecondary>div{grid-template-columns:minmax(0,1fr);gap:3px;}body.simple-mode #fraudPanel .fraud-filters{grid-template-columns:1fr 1fr;}body.simple-mode .report-footer{align-items:stretch;}body.simple-mode .report-footer #workbookDecision{flex:1 1 100%;}}
+
+body.simple-mode #resumeFromDocuments {border:0;background:transparent;color:#19614d;padding:4px 0;margin:0 0 8px;font-size:.84rem;min-height:34px;text-decoration:underline;text-underline-offset:3px;}

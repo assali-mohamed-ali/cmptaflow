@@ -176,6 +176,10 @@ async function main() {
       await compact.setViewportSize({width:1440,height:900});
     };
     await compactPhase("#fraudPanel","21-simple-fraud");
+    await compact.locator("#hv2Documents").click();
+    await compact.locator("#documentsPage").waitFor();
+    await compact.locator("#resumeFromDocuments").click();
+    await compact.locator("#fraudPanel").waitFor();
     const comparison = page.locator('.finding[data-rule="duplicate"] details').last();
     await comparison.locator("summary").click();
     await comparison.locator("tbody tr").nth(1).waitFor();

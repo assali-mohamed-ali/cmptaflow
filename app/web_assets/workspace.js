@@ -385,6 +385,9 @@ function updateMissionPresentation() {
   byId("fraudPanel").hidden = hv2.hidden || phase !== "findings";
   byId("privacyPanel").hidden = hv2.hidden || phase !== "privacy";
   byId("analysisPanel").hidden = hv2.hidden || phase !== "analysis";
+  const resume = byId("resumeFromDocuments");
+  resume.hidden = !state || ["intake","review"].includes(state);
+  if (!resume.hidden) resume.textContent = reportStates.has(state) ? "Revenir au rapport →" : state === "verified" ? "Reprendre la mission →" : "Revenir au contrôle des anomalies →";
   const processing = byId("missionProcessing");
   processing.hidden = state !== "verified";
   byId("processingTitle").textContent = intent === "invoice_review" ? "Vérification terminée" : "Préparation du contrôle";
@@ -1984,7 +1987,7 @@ const operationLabels = {
   "case.created": "Dossier créé", "document.uploaded": "Document extrait",
   "invoice.approved": "Facture approuvée", "invoice.corrected": "Facture corrigée",
   "fraud.screened": "Contrôle des anomalies", "fraud.disposition": "Décision sur un signalement",
-  "privacy.approved": "Données protégées approuvées", "analysis.approved": "Requête approuvée",
+  "privacy.tokenized": "Données protégées", "privacy.approved": "Données protégées approuvées", "analysis.approved": "Requête approuvée",
   "workbook.approved": "Classeur approuvé", "workbook.released": "Classeur mis à disposition",
   "workbook.downloaded": "Classeur téléchargé", "agent.completed": "Action de l’assistant terminée",
   "agent.waiting": "Action de l’assistant en attente", "agent.rejected": "Action refusée",
@@ -2104,6 +2107,9 @@ if (simpleMode) {
     content.append(panel);
   }
   byId("hv2Documents").addEventListener("click", () => navigate("documents"));
+  byId("resumeFromDocuments").addEventListener("click", () => {
+    if (selectedCase) navigate(workflowView(selectedCase.state));
+  });
   byId("processingDocuments").addEventListener("click", () => navigate("documents"));
   byId("resumeMission").addEventListener("click", run(() => coordinate({automatic:true})));
   byId("fraudStatus").value = "pending";
