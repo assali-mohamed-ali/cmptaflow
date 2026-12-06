@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from app.document_formats import _extract_rows, decode, extract, preview_page
+from app.document_formats import _extract_rows, decode, extract, preview_page, visible_value
 from app.ingestion import IntakeError
 from scripts.render_invoice_fixtures import generate
 
@@ -13,6 +13,11 @@ SCOPE = {"case_id": "case", "client_id": "client", "document_id": "document"}
 
 
 class DocumentFormatTests(unittest.TestCase):
+    def test_numeric_separators_and_ambiguous_digit_scripts(self):
+        for amount in ("12 345,678", "12.345,678", "12,345.678", "١٢٬٣٤٥٫٦٧٨"):
+            self.assertEqual(visible_value("/totals/net", amount), "12345.678")
+        self.assertIsNone(visible_value("/totals/vat", "١19,6٠٠"))
+
     def test_tunisian_labels_and_numbered_lines_keep_source_evidence(self):
         texts = (
             "نوع: شراء", "العملة: دينار تونسي", "التاريخ: ٢٠٢٦-١٢-٠١",

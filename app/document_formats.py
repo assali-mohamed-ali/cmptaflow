@@ -18,7 +18,7 @@ from defusedxml.common import DefusedXmlException
 from PIL import Image, ImageOps, UnidentifiedImageError
 import pymupdf
 
-from app import document_adapters
+from app import arabic_amounts, document_adapters
 from app.contracts import Observation, Source
 from app.ingestion import IntakeError, MAX_JSON_BYTES, MAX_LINES, ingest_json
 
@@ -42,8 +42,8 @@ LABELS = {
     "/currency": ("currency", "devise", "العملة"),
     "/supplier/name": ("supplier", "fournisseur", "المورد"),
     "/customer/name": ("customer", "client", "الحريف", "العميل"),
-    "/supplier/fiscal_id": ("identifiant fiscal fournisseur", "matricule fiscal fournisseur", "المعرف الجبائي للمورد"),
-    "/customer/fiscal_id": ("identifiant fiscal client", "matricule fiscal client", "المعرف الجبائي للحريف"),
+    "/supplier/fiscal_id": ("supplier fiscal id", "identifiant fiscal fournisseur", "matricule fiscal fournisseur", "المعرف الجبائي للمورد"),
+    "/customer/fiscal_id": ("customer fiscal id", "identifiant fiscal client", "matricule fiscal client", "المعرف الجبائي للحريف"),
     "/lines/0/description": ("description", "article"),
     "/lines/0/quantity": ("quantity", "quantite"),
     "/lines/0/unit_price": ("unit price", "prix unitaire"),
@@ -199,7 +199,28 @@ def _ocr(png, width, height, page, *, segmentation=6):
             words[group].append((left, top, left + w, top + h, row["text"].strip(), f"{score / 100:.3f}"))
     except (KeyError, TypeError, ValueError, UnicodeError) as error:
         raise IntakeError("The OCR engine produced unreadable source metadata") from error
-    return _rows(words, width, height, page, "ocr")
+    # Inspect the bounded amount token only. Keep the original row coordinates and
+    # confidence so a recovered number remains subject to expert verification.
+    candidates = []
+    for group in words.values():
+        field, raw = row_parts(" ".join(item[4] for item in group))
+        if field in ("/totals/net", "/totals/vat", "/totals/gross") and raw == group[0][4] and float(group[0][5]) < .75:
+            candidates.append(group)
+    originals = {}
+    if candidates:
+        with Image.open(BytesIO(png)) as image:
+            for group in candidates[:3]:
+                x, y, right, bottom, _, confidence = group[0]
+                amount = arabic_amounts.read_amount(image.crop((max(0,x-2), max(0,y-2), right+2, bottom+2)))
+                if amount:
+                    originals[id(group)] = " ".join(word[4] for word in group)
+                    group[0] = (x, y, right, bottom, amount, confidence)
+    rows = _rows(words, width, height, page, "ocr")
+    for group, row in zip(words.values(), rows, strict=True):
+        if id(group) in originals:
+            row["original_ocr"] = originals[id(group)]
+            row["recognizer"] = "local-arabic-glyphs"
+    return rows
 
 
 def _image_page(body):
@@ -309,7 +330,18 @@ def visible_value(field, raw):
         return "TND"
     base = re.sub(r"^/lines/\d+/", "/lines/0/", field)
     if base in MONEY_FIELDS:
-        value = normalized.replace(",", ".")
+        # Mixed digit scripts within one monetary token are unreliable in bilingual OCR.
+        if re.search(r"[0-9]", value) and re.search(r"[٠-٩۰-۹]", value):
+            return None
+        value = normalized
+        grouped = re.fullmatch(r"([0-9]{1,3}(?:[ \u00a0\u202f٬][0-9]{3})+)([.,][0-9]{1,6})?", value)
+        if grouped:
+            value = re.sub(r"[ \u00a0\u202f٬]", "", value)
+        if re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]{1,6}", value):
+            value = value.replace(".", "")
+        elif re.fullmatch(r"[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]{1,6}", value):
+            value = value.replace(",", "")
+        value = value.replace(",", ".")
         return value if re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", value) else None
     if field == "/issued_on":
         translated = value.translate(ARABIC_NUMERALS)
@@ -326,6 +358,10 @@ def visible_value(field, raw):
 def row_parts(text):
     label, separator, value = text.partition(":")
     if not separator:
+        for gap in reversed(tuple(re.finditer(r"\s+", text))):
+            field = field_path(text[:gap.start()])
+            if field and (field in MONEY_FIELDS or len(gap.group()) > 1):
+                return field, text[gap.end():]
         return None, ""
     field = field_path(label)
     if field or _label(value):
