@@ -489,3 +489,58 @@ body.simple-mode .workbook-table td,body.simple-mode .workbook-table th {padding
 .local-boot #bootActions { max-width:30rem; font-size:.86rem; }
 .local-boot #bootActions details { margin-top:16px; }
 .local-boot #bootActions p { overflow-wrap:anywhere; margin:8px 0; }
+
+/* Document verification is a focused workspace, with the document as the primary surface. */
+.review-heading {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;}
+.review-pane-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.review-pane-heading h3 {margin:0;}
+.review-pane-heading .muted {font-size:.75rem;overflow-wrap:anywhere;min-width:0;}
+.preview-state {display:grid;justify-items:center;align-content:center;gap:12px;min-height:220px;padding:20px;text-align:center;background:#f2f5f1;color:#405c4e;border:1px solid #dce5db;border-radius:8px;}
+.preview-state p {margin:0;font-size:.9rem;}
+.review-footer {border-top:1px solid var(--line);padding-top:12px;}
+.field-evidence {display:block;font-size:.75rem;line-height:1.35;color:#586d61;font-weight:400;}
+.field-value {display:block;overflow-wrap:anywhere;}
+.source-anchors {align-self:end;min-width:0;}
+.source-anchors summary {font-size:.76rem;}
+body.simple-mode.invoice-review-mode .surface {max-width:1640px;grid-template-columns:minmax(0,1fr) 225px;gap:20px;padding:0 24px 24px;}
+body.simple-mode.invoice-review-mode .topbar {margin:0 -24px;padding:10px 24px;min-height:56px;}
+body.simple-mode.invoice-review-mode #missionProgress {padding:0 0 8px!important;margin:0;}
+body.simple-mode.invoice-review-mode main {gap:10px;}
+body.simple-mode #reviewPanel {padding:18px;border-radius:12px;}
+body.simple-mode #reviewPanel .review-heading h2 {font-size:1.45rem;margin:0 0 4px;}
+body.simple-mode #reviewIdentity {font-size:.9rem;font-weight:600;margin:0;}
+body.simple-mode #queueHint {font-size:.76rem;margin:5px 0 0;}
+body.simple-mode #reviewPanel .review-back {border:0;background:transparent;font-size:.8rem;min-height:36px;white-space:normal;}
+body.simple-mode #reviewPanel .comparison {grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;align-items:start;margin:14px 0 0;}
+body.simple-mode #reviewPanel .review-source,body.simple-mode #reviewPanel .review-data {min-width:0;}
+body.simple-mode #reviewPanel .review-pane-heading {min-height:32px;margin:0 0 8px;}
+body.simple-mode #reviewPanel .review-pane-heading h3 {font-size:.95rem;}
+body.simple-mode #reviewPanel #sourceVisual {border:1px solid #dce5db;border-radius:9px;background:#f0f3ef;padding:10px;max-height:65vh;}
+body.simple-mode #reviewPanel .source-tools {display:flex;align-items:end;gap:8px;margin-bottom:10px;}
+body.simple-mode #reviewPanel .source-tools label {flex:0 1 110px;font-size:.72rem;}
+body.simple-mode #reviewPanel .source-tools select {min-height:32px;padding:4px 7px;}
+body.simple-mode #reviewPanel .source-image {margin-inline:auto;background:white;box-shadow:0 2px 8px #173f2712;}
+body.simple-mode #reviewPanel #source {margin-top:10px;font-size:.8rem;}
+body.simple-mode #reviewPanel #uncertainCount {font-size:.78rem;color:#75551d;font-weight:600;}
+body.simple-mode #reviewPanel .field-navigation {justify-content:flex-end;gap:6px;margin-bottom:6px;}
+body.simple-mode #reviewPanel .field-navigation button {font-size:.72rem;min-height:28px;padding:4px 8px;}
+body.simple-mode #reviewPanel #invoiceFields {font-size:.83rem;}
+body.simple-mode #reviewPanel #invoiceFields .field-group {font-size:.78rem;margin:10px 0 4px;letter-spacing:.01em;}
+body.simple-mode #reviewPanel #invoiceFields dl {margin:0 0 10px;}
+body.simple-mode #reviewPanel #invoiceFields dl>div {display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:9px;padding:8px 4px;border-bottom:1px solid #e8ede5;align-items:start;}
+body.simple-mode #reviewPanel #invoiceFields dt {font-size:.79rem;color:#405c4e;}
+body.simple-mode #reviewPanel #invoiceFields button {border:0;background:transparent;text-decoration:underline;text-underline-offset:2px;padding:0;font-size:inherit;font-weight:500;}
+body.simple-mode #reviewPanel #invoiceFields [data-status="uncertain"],body.simple-mode #reviewPanel #invoiceFields [data-status="missing"] {background:#fbf7eb;border-inline-start:2px solid #b88b32;border-radius:3px;}
+body.simple-mode #reviewPanel .review-data>details {font-size:.8rem;margin:8px 0;}
+body.simple-mode #reviewPanel #correctionOptions {padding:10px;border:1px solid #dce5db;border-radius:8px;}
+body.simple-mode #reviewPanel #correctionOptions[open] {background:#fafbf9;}
+body.simple-mode #reviewPanel .review-footer {position:sticky;bottom:0;background:white;z-index:1;margin-top:12px;padding:10px 0 4px;}
+body.simple-mode #approvalHint {font-size:.75rem;margin:0 0 8px;}
+body.simple-mode #reviewPanel .review-actions {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;}
+body.simple-mode #reviewPanel .review-actions button {font-size:.82rem;min-height:38px;padding:8px 12px;}
+body.simple-mode #reviewPanel #approve {margin-left:auto;}
+body.simple-mode.invoice-review-mode .live-panel:not([hidden]) {padding-left:14px;top:76px;max-height:calc(100vh - 96px);}
+body.simple-mode.invoice-review-mode .live-events {max-height:58vh;}
+@media(min-width:1101px){body.simple-mode #reviewPanel .review-data{max-height:65vh;overflow:auto;padding-right:6px;}}
+@media(max-width:1100px){body.simple-mode.invoice-review-mode .surface{grid-template-columns:minmax(0,1fr);max-width:1000px;}body.simple-mode.invoice-review-mode .live-panel:not([hidden]){grid-row:2;position:static;border:1px solid #dce5db;border-radius:9px;padding:10px 14px;max-height:240px;}body.simple-mode.invoice-review-mode main{grid-row:3;}}
+@media(max-width:700px){body.simple-mode.invoice-review-mode .surface{padding:0 12px 20px;gap:12px;}body.simple-mode.invoice-review-mode .topbar{margin:0 -12px;padding:10px 12px;}body.simple-mode #reviewPanel{padding:13px;}body.simple-mode #reviewPanel .comparison{grid-template-columns:minmax(0,1fr);}body.simple-mode #reviewPanel #sourceVisual{max-height:58vh;}body.simple-mode #reviewPanel #approve{width:100%;margin:0;}body.simple-mode #reviewPanel .review-actions .quiet{flex:1;}}

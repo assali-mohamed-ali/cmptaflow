@@ -349,9 +349,13 @@ async function main() {
     await nav("documents");
     await page.route(/\/page\/1\?/, route => route.fulfill({status: 503, body: ""}), {times: 1});
     await page.getByRole("button", {name: "image-purchase.png", exact: true}).click();
-    await page.locator("#status").filter({hasText: /indisponible/}).waitFor();
+    await page.locator("#previewMessage").filter({hasText: /indisponible/}).waitFor();
+    assert.equal(await page.locator("#sourceImage").isVisible(), false);
     assert.equal(await page.locator("#approve").isDisabled(), true);
     assert.equal(await page.locator("#correction").evaluate(form => form.inert), true);
+    await page.locator("#retryPreview").click();
+    await page.locator("#sourceImage").waitFor();
+    await page.locator("#approve:enabled").waitFor();
     await nav("assistant");
     await page.locator("#question textarea").fill("Quelles factures restent à vérifier ?");
     await page.locator("#question textarea").press("Control+Enter");

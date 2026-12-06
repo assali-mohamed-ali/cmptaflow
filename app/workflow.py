@@ -693,9 +693,15 @@ class Workflow:
             invoice = self._invoice(db, case, document)
             extracted = self._extraction(db, case, document)
             source = json.loads(self._source(case, document)) if extracted is None else extracted["source"]
-            pages = (extracted.get("pages") if extracted else None) or max(
-                (item.source.page or 0 for item in invoice.evidence), default=0,
-            )
+            # Visual pages belong to the original document, not to OCR or table-row metadata.
+            kind = document_adapters._format(self._source(case, document))
+            pages = 0
+            if kind in ("png", "jpeg"):
+                pages = 1
+            elif kind == "pdf":
+                pages = (extracted or {}).get("pages") or max(
+                    (item.source.page or 0 for item in invoice.evidence), default=1,
+                ) or 1
             return {
                 "source": source, "pages": pages, "document_id": document["id"], "source_digest": document["digest"],
                 "invoice": asdict(invoice), "digest": verification.invoice_digest(invoice),
@@ -711,11 +717,12 @@ class Workflow:
                 invoice = self._invoice(db, case, document)
                 if binding != (document["id"], document["digest"], verification.invoice_digest(invoice)):
                     raise Conflict("La pièce ou sa révision a changé.")
-            extracted = self._extraction(db, case, document)
-            if extracted is None:
-                raise ValueError("This invoice has no visual source page")
             body = self._source(case, document)
-        return document_formats.preview_page(body, extracted["kind"], page)
+        # Detect the stored original's format. Older French OCR/PDF snapshots
+        # may lack "kind"; no re-import or alteration of evidence is necessary.
+        detected = document_adapters._format(body)
+        kind = "image" if detected in ("png", "jpeg") else detected
+        return document_formats.preview_page(body, kind, page)
 
     def correct_invoice(self, token, case_id, invoice_id, *, expected_version, revision, field, value, reason):
         if type(revision) is not int or not isinstance(field, str):

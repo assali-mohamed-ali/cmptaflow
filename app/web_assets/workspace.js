@@ -220,6 +220,7 @@ const pendingStages = new Set(["review", "fraud_review", "privacy_review", "anal
 const dossierViews = new Set(["assistant", "documents", "verification", "fraud", "privacy", "analysis", "reports", "audit"]);
 const reportStates = new Set(["report_review", "release_review", "released"]);
 function syncView() {
+  document.body.classList.toggle("invoice-review-mode", activeView === "verification");
   byId("pageName").textContent = routes[activeView][0];
   byId("topContext").textContent = dossierViews.has(activeView) && selectedCase
     ? `${selectedCase.company_name} · ${selectedCase.period}` : "";
@@ -911,7 +912,9 @@ function renderInvoiceFields(invoice) {
       row.box.every((v, i) => Number(v) === Number(link.source.box[i])));
     const confidence = alternative ? " · lecture optique alternative à vérifier" : link?.confidence == null ? "" : ` · confiance OCR ${Math.round(Number(link.confidence) * 100)} %`;
     const source = link?.source.page ? ` · page ${link.source.page}` : "";
-    const description = element("dd", (value || "Non renseigné") + (status ? " · " + status : "") + confidence + source);
+    const description = element("dd");
+    description.append(element("span", value || "Non renseigné", "field-value"));
+    if (status || confidence || source) description.append(element("small", [status, confidence.replace(/^ · /, ""), source.replace(/^ · /, "")].filter(Boolean).join(" · "), "field-evidence"));
     row.append(term, description);
     group.append(row);
   }
@@ -955,6 +958,7 @@ function invalidateReview() {
   sourceReady = false;
   byId("reviewPanel").hidden = true;
   byId("sourceImage").removeAttribute("src");
+  byId("sourceImage").hidden = true;
   byId("sourceBox").hidden = true;
   byId("approve").disabled = true;
   sourcePreviewRequest?.abort();
@@ -982,6 +986,10 @@ async function openInvoice(id) {
   byId("previousInvoice").disabled = selectedCase.invoices[0].id === id;
   byId("nextInvoice").disabled = selectedCase.invoices.at(-1).id === id;
   byId("reviewIdentity").textContent = (item.invoice.reference || "Facture") + " · Révision " + item.invoice.revision;
+  const invoiceSummary = selectedCase.invoices.find(invoice => invoice.id === id);
+  byId("sourceLabel").textContent = invoiceSummary?.filename || "";
+  byId("approve").textContent = "Confirmer cette facture";
+  byId("approvalHint").textContent = "Comparez les valeurs avec la pièce originale.";
   byId("queueHint").hidden = !invoiceQueue;
   byId("queueHint").textContent = invoiceQueue ? "Sélection · " + invoiceQueue.ids.length + " facture(s) restante(s). Vérifiez la pièce puis confirmez cette facture." : "";
   const uncertain = review.invoice.evidence.filter(link =>
@@ -1019,8 +1027,7 @@ async function openInvoice(id) {
   byId("correctionOptions").hidden = !editable.length || ["analysis_sending", "released"].includes(selectedCase.state);
   showCorrectionHelp();
   renderInvoiceFields(review.invoice);
-  byId("approve").disabled = selectedCase.state !== "review" ||
-    selectedCase.invoices.find((invoice) => invoice.id === id).verified;
+  byId("approve").disabled = true;
   byId("reviewPanel").hidden = false;
   const selection = byId("sourceAnchor");
   selection.replaceChildren(new Option("Sélectionner un repère", ""), ...positioned.map((item) =>
@@ -1034,15 +1041,28 @@ async function openInvoice(id) {
   navigate("verification");
   if (review.pages) await loadSourcePage(1);
   else {
-    sourceReady = true;
-    byId("invoiceFields").inert = false;
-    byId("reviewPanel").setAttribute("aria-busy", "false");
-    byId("correction").inert = false;
+    // Structured formats present their source directly, with no visual page.
+    setReviewReady(item);
   }
 }
 
+function setReviewReady(active) {
+  if (review !== active) return;
+  sourceReady = true;
+  byId("invoiceFields").inert = false;
+  byId("reviewPanel").setAttribute("aria-busy", "false");
+  byId("correction").inert = false;
+  const invoice = selectedCase?.invoices.find(row => row.id === active.invoice.id);
+  byId("approve").disabled = selectedCase?.state !== "review" || !invoice || invoice.verified;
+  byId("approvalHint").textContent = invoice?.verified ? "Cette révision est déjà confirmée." : "Comparez les valeurs avec la pièce originale.";
+}
+let requestedSourcePage = 1;
+byId("retryPreview").addEventListener("click", run(() => loadSourcePage(requestedSourcePage)));
+
 async function loadSourcePage(page) {
-  if (sourceUrl && page === currentSourcePage) return;
+  if (!review || !Number.isInteger(page) || page < 1 || page > review.pages) return;
+  if (sourceReady && sourceUrl && page === currentSourcePage) return;
+  requestedSourcePage = page;
   sourcePreviewRequest?.abort();
   const controller = new AbortController();
   sourcePreviewRequest = controller;
@@ -1051,7 +1071,14 @@ async function loadSourcePage(page) {
   byId("invoiceFields").inert = true;
   byId("reviewPanel").setAttribute("aria-busy", "true");
   byId("sourceImage").removeAttribute("src");
+  byId("sourceImage").hidden = true;
   byId("sourceBox").hidden = true;
+  if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+  sourceUrl = null;
+  byId("previewState").hidden = false;
+  byId("previewMessage").textContent = "Chargement de la pièce…";
+  byId("retryPreview").hidden = true;
+  byId("approvalHint").textContent = "La confirmation sera disponible après affichage de la pièce.";
   byId("approve").disabled = true;
   byId("correction").inert = true;
   currentSourcePage = 0;
@@ -1060,8 +1087,11 @@ async function loadSourcePage(page) {
     const response = await fetch(invoicePath(active.invoice.id) + "/page/" + page + "?" + binding, {
       signal: controller.signal, headers: {Authorization: "Bearer " + token},
     });
-    if (!response.ok) throw new Error("L’aperçu de cette page est indisponible. La facture reste enregistrée.");
+    if (!response.ok) throw new Error(response.status === 409
+      ? "La révision a changé. Retournez aux factures et ouvrez la nouvelle révision."
+      : "Aperçu indisponible (HTTP " + response.status + "). Réessayez.");
     const blob = await response.blob();
+    if (blob.type !== "image/png") throw new Error("Le serveur n’a pas renvoyé une image valide.");
     if (controller.signal.aborted) return;
     if (sourceUrl) URL.revokeObjectURL(sourceUrl);
     sourceUrl = URL.createObjectURL(blob);
@@ -1069,19 +1099,23 @@ async function loadSourcePage(page) {
     img.src = sourceUrl;
     await img.decode();
     if (controller.signal.aborted || review !== active) return;
-    sourceReady = true;
-    byId("invoiceFields").inert = false;
-    byId("reviewPanel").setAttribute("aria-busy", "false");
-    byId("correction").inert = false;
-    byId("approve").disabled = selectedCase.state !== "review" ||
-      selectedCase.invoices.find(invoice => invoice.id === active.invoice.id).verified;
+    img.hidden = false;
+    byId("previewState").hidden = true;
+    setReviewReady(active);
     currentSourcePage = page;
     byId("sourcePage").value = page;
 
   } catch (error) {
-    if (!controller.signal.aborted) {
+    if (!controller.signal.aborted && review === active) {
+      byId("sourceImage").hidden = true;
+      byId("sourceImage").removeAttribute("src");
+      if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+      sourceUrl = null;
       byId("reviewPanel").setAttribute("aria-busy", "false");
-      throw error;
+      byId("previewState").hidden = false;
+      byId("previewMessage").textContent = error.message || "Aperçu indisponible.";
+      byId("retryPreview").hidden = false;
+      byId("approvalHint").textContent = "Confirmation indisponible : affichez d’abord la pièce originale.";
     }
   }
 }
@@ -1679,10 +1713,29 @@ byId("correction").addEventListener("submit", run(async (event) => {
 byId("approve").addEventListener("click", run(async () => {
   if (!sourceReady || !review) return;
   const active = review;
-  await api(invoicePath(review.invoice.id) + "/approve", "POST", {
-    expected_version: review.case_version, revision: review.invoice.revision, digest: review.digest,
-  });
+  const button = byId("approve");
+  button.disabled = true;
+  button.textContent = "Confirmation…";
+  try {
+    await api(invoicePath(active.invoice.id) + "/approve", "POST", {
+      expected_version: active.case_version, revision: active.invoice.revision, digest: active.digest,
+    });
+  } catch (error) {
+    if (review === active) {
+      button.textContent = "Confirmer cette facture";
+      if (error.status === 409) {
+        const caseId = selectedCase.id;
+        if (await openCase(caseId) && selectedCase?.id === caseId) await openInvoice(active.invoice.id);
+        byId("approvalHint").textContent = "La facture a changé. Vérifiez la nouvelle version avant de confirmer.";
+      } else {
+        setReviewReady(active);
+        byId("approvalHint").textContent = "Confirmation non enregistrée. Réessayez.";
+      }
+    }
+    throw error;
+  }
   if (review !== active) return;
+  button.textContent = "Facture confirmée";
   const dossier = selectedCase.id;
   const queue = invoiceQueue;
   if (queue?.caseId === dossier && queue.ids[0] === active.invoice.id) queue.ids.shift();

@@ -466,6 +466,7 @@ def ingest_document(body, kind, **scope):
             method="ocr" if kind == "image" else "pdf", kind=kind,
         )
         snapshot["pages"] = pages
+        snapshot["kind"] = kind
     return decode(snapshot, **scope), snapshot
 
 

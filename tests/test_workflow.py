@@ -580,3 +580,33 @@ class WorkflowTests(unittest.TestCase):
             second = local.local_expert_session()
             self.assertEqual(local.profile(first), local.profile(second))
             self.assertEqual(local.list_companies(second)[0]["id"], company)
+
+    def test_legacy_visual_snapshot_without_kind_can_render_and_be_approved(self):
+        from PIL import Image
+        from app import document_formats
+        image = BytesIO()
+        Image.new("RGB", (120, 80), "white").save(image, format="JPEG")
+        payload = image.getvalue()
+        snapshot = {"method": "ocr", "data": json.loads(PURCHASE),
+                    "source": {"rows": []}, "anchors": {}, "pages": 1}
+        # Reproduce the stored legacy extraction contract without re-running OCR.
+        def legacy(body, kind, **scope):
+            return document_formats.decode(snapshot, **scope), snapshot
+        with patch("app.document_formats.ingest_document", side_effect=legacy):
+            invoice_id = self.workflow.upload_document(
+                self.reviewer, self.case, expected_version=1, body=payload,
+                role="purchase", kind="image", filename="legacy.jpg",
+            )
+        shown = self.workflow.inspect_invoice(self.reviewer, self.case, invoice_id)
+        self.assertEqual(shown["pages"], 1)
+        binding = (shown["document_id"], shown["source_digest"], shown["digest"])
+        png = self.workflow.invoice_page(self.reviewer, self.case, invoice_id, 1, binding)
+        with Image.open(BytesIO(png)) as rendered:
+            self.assertEqual(rendered.size, (120, 80))
+        with self.assertRaises(Conflict):
+            self.workflow.invoice_page(self.reviewer, self.case, invoice_id, 1,
+                                       (binding[0], binding[1], "0" * 64))
+        with self.assertRaises(AccessDenied):
+            self.workflow.invoice_page(self.other, self.case, invoice_id, 1, binding)
+        self.approve(invoice_id)
+        self.assertTrue(self.workflow.snapshot(self.reviewer, self.case)["invoices"][0]["verified"])

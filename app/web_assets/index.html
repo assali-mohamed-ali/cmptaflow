@@ -226,38 +226,30 @@
     </section>
     <section id="emptyView" hidden><h2>Sélectionnez un dossier</h2><p>Ouvrez un dossier comptable pour voir ses documents, ses contrôles et son rapport.</p><button id="goDossiers" type="button">Voir mes dossiers</button></section>
     <section id="reviewPanel" data-view="verification" tabindex="-1" aria-label="Vérification documentaire" hidden>
-      <h2>Vérification documentaire</h2><p id="reviewIdentity" role="status"></p><p id="queueHint" class="muted" role="status" hidden></p>
+      <header class="review-heading">
+        <div><h2>Vérifier la facture</h2><p id="reviewIdentity" role="status"></p><p id="queueHint" class="muted" role="status" hidden></p></div>
+        <button id="closeInvoice" class="quiet review-back" type="button">← Retour aux factures</button>
+      </header>
       <label class="split-control">Largeur de la pièce
         <input id="splitWidth" type="range" min="35" max="65" value="53"></label>
       <div class="comparison">
-        <div>
-          <h3>Pièce originale</h3>
+        <div class="review-source">
+          <div class="review-pane-heading"><h3>Pièce originale</h3><span id="sourceLabel" class="muted"></span></div>
           <div id="sourceVisual" tabindex="0" hidden>
             <div class="source-tools">
               <label>Page <select id="sourcePage"></select></label>
-              <label>Repère dans la pièce <select id="sourceAnchor"></select></label>
               <label>Zoom <select id="sourceZoom"><option value="width">Largeur</option><option value="page">Page entière</option><option value="125">125 %</option><option value="175">175 %</option></select></label>
+              <details class="source-anchors"><summary>Repères</summary><label>Repère dans la pièce <select id="sourceAnchor"></select></label></details>
             </div>
-            <div class="source-image"><img id="sourceImage" alt="Page originale de la facture"><span id="sourceBox" aria-hidden="true" hidden></span></div>
+            <div id="previewState" class="preview-state" role="status"><p id="previewMessage">Chargement de la pièce…</p><button id="retryPreview" class="quiet" type="button" hidden>Réessayer</button></div>
+            <div class="source-image"><img id="sourceImage" alt="Page originale de la facture" hidden><span id="sourceBox" aria-hidden="true" hidden></span></div>
           </div>
           <div id="source"></div>
         </div>
-        <div><h3>Champs extraits</h3><div class="actions field-navigation"><span id="uncertainCount"></span>
-          <button id="previousUncertain" class="quiet" type="button" aria-label="Champ incertain précédent">Précédent</button>
-          <button id="nextUncertain" class="quiet" type="button" aria-label="Champ incertain suivant">Suivant</button></div><div id="invoiceFields"></div>
-          <details><summary>Lignes de facture</summary><div id="invoiceLines"></div></details>
-          <details><summary>Ventilation de TVA</summary><div id="invoiceVat"></div></details>
-          <details><summary>Historique des corrections</summary><div id="correctionsHistory"></div></details>
-          <details><summary>Détails de la révision et des preuves</summary><pre id="revision" tabindex="0"></pre></details>
-        </div>
-      </div>
-      <p>Comparez les valeurs extraites à la facture. Si elles sont exactes, confirmez la facture.</p>
-      <div class="actions">
-        <button id="approve" type="button">Confirmer cette facture</button>
-        <button id="previousInvoice" class="quiet" type="button">Facture précédente</button>
-        <button id="nextInvoice" class="quiet" type="button">Facture suivante</button>
-        <button id="closeInvoice" class="quiet" type="button">Retour aux factures</button>
-      </div>
+        <div class="review-data"><div class="review-pane-heading"><h3>Données extraites</h3><span id="uncertainCount"></span></div>
+          <div class="actions field-navigation">
+          <button id="previousUncertain" class="quiet" type="button" aria-label="Champ incertain précédent">← Champ</button>
+          <button id="nextUncertain" class="quiet" type="button" aria-label="Champ incertain suivant">Champ →</button></div><div id="invoiceFields"></div>
       <details id="correctionOptions">
         <summary>Corriger une valeur</summary>
         <form id="correction" class="stack">
@@ -271,6 +263,20 @@
         </form>
         <p id="candidate" role="status"></p>
       </details>
+          <details><summary>Lignes de facture</summary><div id="invoiceLines"></div></details>
+          <details><summary>Ventilation de TVA</summary><div id="invoiceVat"></div></details>
+          <details><summary>Historique des corrections</summary><div id="correctionsHistory"></div></details>
+          <details><summary>Détails de la révision et des preuves</summary><pre id="revision" tabindex="0"></pre></details>
+        </div>
+      </div>
+      <footer class="review-footer">
+        <p id="approvalHint" class="muted" role="status">Comparez les valeurs avec la pièce originale.</p>
+        <div class="actions review-actions">
+          <button id="previousInvoice" class="quiet" type="button" aria-label="Facture précédente">← Précédente</button>
+          <button id="nextInvoice" class="quiet" type="button" aria-label="Facture suivante">Suivante →</button>
+          <button id="approve" type="button" disabled>Confirmer cette facture</button>
+        </div>
+      </footer>
     </section>
     <section id="fraudPanel" data-view="fraud" tabindex="-1" hidden>
       <h2>Examiner les anomalies</h2><p class="simple-only muted">Consultez les éléments signalés avant de décider quelles factures retenir.</p><button id="fraudArtifact" class="quiet simple-only" type="button">Consulter le rapport commun</button><details id="fraudDetails" class="simple-only" hidden><summary>Rapport consolidé · anomalies</summary><pre id="fraudContent" tabindex="0"></pre><button id="exportFraud" class="quiet" type="button">Télécharger le JSON</button></details>
