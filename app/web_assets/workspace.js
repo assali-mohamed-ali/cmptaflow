@@ -19,6 +19,122 @@ let sourcePreviewRequest;
 let invoiceRequest;
 let sourceReady = false;
 const mobileNav = matchMedia("(max-width: 800px)");
+const simpleMode = new URLSearchParams(location.search).get("advanced") !== "1";
+document.body.classList.toggle("simple-mode", simpleMode);
+let liveCursor = "";
+let liveBusy = false;
+let liveCase = null;
+const liveToolNames = {
+  select_parser: "Sélection de l’outil", parse_json: "Parseur JSON", parse_xml: "Parseur XML",
+  extract_pdf: "Extraction PDF", extract_image: "OCR image", complete_verification: "Vérification des factures",
+  screen_fraud: "Contrôle des anomalies", complete_fraud_review: "Décisions sur les anomalies",
+  prepare_privacy: "Protection des données", prepare_analysis: "Préparation de la requête",
+  dispatch_local_analysis: "Analyse locale", generate_workbook: "Génération du classeur",
+  request_human_verification: "Validation humaine 1", inspect_findings: "Validation humaine 2",
+  request_privacy_approval: "Protection à valider", request_human_approval: "Autorisation du modèle",
+  request_report_approval: "Validation humaine 3", request_release: "Mise à disposition",
+  request_cloud_dispatch: "Autorisation d’envoi externe", request_documents: "Pièces manquantes",
+  inspect_missing_fields: "Contrôle des champs", suggest_source_candidate: "Proposition locale",
+  finish: "Mission terminée"
+};
+function simpleStage(state) {
+  if (!state || ["intake", "review", "verified"].includes(state)) return 1;
+  if (["report_review", "release_review", "released"].includes(state)) return 3;
+  return 2;
+}
+function refreshSimpleShell() {
+  if (!simpleMode) return;
+  const inMission = selectedCase && activeView !== "create" && activeView !== "dossiers";
+  byId("missionProgress").hidden = !inMission;
+  const stage = simpleStage(inMission && selectedCase.state);
+  Array.from(byId("missionProgress").children).forEach((node, index) => {
+    node.dataset.current = String(index + 1 === stage);
+    node.dataset.done = String(index + 1 < stage || selectedCase?.state === "released");
+  });
+  byId("extractedArtifact").hidden = !inMission || !selectedCase.invoices.length;
+  if (!inMission || liveCase !== selectedCase.id) {
+    byId("liveEvents").replaceChildren();
+    liveCursor = "";
+    liveCase = inMission ? selectedCase.id : null;
+    byId("liveState").textContent = inMission ? "Lecture des opérations…" : "Prêt pour une mission";
+  }
+  if (inMission) {
+    byId("liveState").textContent = coordinatorRun ? "Traitement en cours" : stageLabel(selectedCase.state);
+    refreshLive();
+  }
+}
+async function refreshLive() {
+  if (!simpleMode || !token || !liveCase || liveBusy) return;
+  const id = liveCase;
+  liveBusy = true;
+  try {
+    const events = await api("/api/cases/" + id + "/audit");
+    if (liveCase !== id) return;
+    const visible = events.filter(e => e.event.startsWith("agent.") || [
+      "case.created", "document.uploaded", "invoice.approved", "invoice.corrected",
+      "fraud.screened", "fraud.disposition", "privacy.tokenized", "privacy.approved",
+      "analysis.approved", "workbook.approved", "workbook.released", "workbook.downloaded"
+    ].includes(e.event));
+    const cursor = String(visible.at(-1)?.sequence || "");
+    if (cursor === liveCursor) return;
+    liveCursor = cursor;
+    const list = byId("liveEvents");
+    const nearEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 50;
+    list.replaceChildren(...visible.slice(-80).map(e => {
+      const agent = e.event.startsWith("agent.");
+      const state = agent ? e.event.split(".")[1] : "completed";
+      const tool = agent ? (e.subject || "").split("/").at(-1) : "";
+      const label = agent ? (liveToolNames[tool] || tool.replaceAll("_", " ") || "Assistant") : operationLabel(e.event);
+      const status = {selected:"Décision · outil retenu",started:"En cours",completed:"Terminé",waiting:"Attente de l’expert",rejected:"Échec"}[state] || state;
+      const line = element("li");
+      line.dataset.state = state;
+      line.append(element("strong", label), element("small", status + " · " + new Date(e.at).toLocaleTimeString("fr-TN")));
+      return line;
+    }));
+    if (nearEnd) list.scrollTop = list.scrollHeight;
+  } catch {
+    if (liveCase === id) byId("liveState").textContent = "Activité momentanément indisponible";
+  } finally { liveBusy = false; }
+}
+if (simpleMode) {
+  for (const [id, count, name] of [["draftPurchase","purchaseCount","Achats"],["draftSale","saleCount","Ventes"]]) {
+    const input = byId(id);
+    input.setAttribute("webkitdirectory", "");
+    input.addEventListener("change", () => {
+      byId(count).textContent = input.files.length ? input.files.length + " fichier(s) sélectionné(s)" : "Choisir le dossier " + name;
+    });
+  }
+  byId("fileMode").addEventListener("click", () => {
+    const directory = byId("draftPurchase").hasAttribute("webkitdirectory");
+    for (const id of ["draftPurchase","draftSale"]) {
+      byId(id).value = "";
+      byId(id).toggleAttribute("webkitdirectory", !directory);
+    }
+    byId("purchaseCount").textContent = directory ? "Choisir les fichiers d’achats" : "Choisir le dossier Achats";
+    byId("saleCount").textContent = directory ? "Choisir les fichiers de ventes" : "Choisir le dossier Ventes";
+    byId("fileMode").textContent = directory ? "Choisir des dossiers complets" : "Choisir des fichiers plutôt que des dossiers";
+  });
+  setInterval(refreshLive, 1200);
+}
+byId("missionHistory").addEventListener("click", () => navigate("dossiers"));
+byId("missionLogout").addEventListener("click", () => location.reload());
+byId("extractedArtifact").addEventListener("click", run(async () => {
+  const id = selectedCase.id;
+  const artifact = await api(casePath() + "/artifacts/extracted");
+  if (selectedCase?.id !== id) return;
+  byId("extractedMeta").textContent = artifact.name + " · version " + artifact.data.version + " · " + artifact.data.invoices.length + " pièces";
+  byId("extractedContent").textContent = JSON.stringify(artifact.data, null, 2);
+  byId("extractedDetails").hidden = false;
+  byId("extractedDetails").open = true;
+}));
+byId("fraudArtifact").addEventListener("click", run(async () => {
+  const id = selectedCase.id;
+  const artifact = await api(casePath() + "/artifacts/fraud");
+  if (selectedCase?.id !== id) return;
+  byId("fraudContent").textContent = JSON.stringify(artifact.data, null, 2);
+  byId("fraudDetails").hidden = false;
+  byId("fraudDetails").open = true;
+}));
 
 const routes = {
   dashboard: ["Tableau de bord", "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
@@ -57,6 +173,7 @@ function syncView() {
   empty.querySelector("p").textContent = selectedCase ? "Consultez l’assistant pour voir la prochaine étape du dossier."
     : "Ouvrez un dossier comptable pour voir ses documents, ses contrôles et son rapport.";
   byId("goDossiers").textContent = selectedCase ? "Ouvrir l’assistant" : "Voir mes dossiers";
+  refreshSimpleShell();
 }
 
 function navigate(view, focus = true) {
@@ -484,6 +601,11 @@ async function openCase(id) {
   analysisReview = analysisView;
   privacyReview = privacyView;
   workbook = workbookView;
+  if (previous?.id !== id || previous?.version !== item.version) {
+    for (const id of ["extractedDetails", "fraudDetails"]) byId(id).hidden = true;
+    byId("extractedContent").textContent = "";
+    byId("fraudContent").textContent = "";
+  }
   if (previous?.id !== id) {
     pageNumbers.delete("invoices");
     pageNumbers.delete("audit");
@@ -570,9 +692,9 @@ function renderDocuments() {
     return;
   }
   const review = fraudReview?.id === selectedCase.id ? fraudReview.data : null;
-  const grid = table(["Fichier", "Référence", "Fournisseur", "Date", "HT", "TVA", "TTC", "État", "Alertes"], invoices.map((invoice) => [
+  const grid = table(["Fichier", "ID", "Description", "Référence", "Fournisseur", "Date", "HT", "TVA", "TTC", "État", "Alertes"], invoices.map((invoice) => [
     control(invoice.filename || (invoice.verified ? "Consulter la facture" : "Vérifier la facture"), () => openInvoice(invoice.id)),
-    invoice.reference, invoice.supplier, invoice.issued_on,
+    invoice.id.slice(0, 8), invoice.description, invoice.reference, invoice.supplier, invoice.issued_on,
     money(invoice.totals.net), money(invoice.totals.vat), money(invoice.totals.gross),
     `Extraite · ${invoice.verified ? "Vérifiée" : "À vérifier"}`,
     review ? review.findings.filter((finding) => finding.invoices.some(([id]) => id === invoice.id)).length : "—",
@@ -1182,6 +1304,7 @@ function showWorkbook() {
   byId("approveWorkbook").hidden = state !== "report_review";
   byId("releaseWorkbook").hidden = state !== "release_review";
   byId("downloadWorkbook").hidden = state !== "released";
+  byId("simpleApproveFinal").hidden = !simpleMode || !["report_review","release_review"].includes(state);
 }
 
 async function loadHealth() {
@@ -1220,7 +1343,8 @@ byId("login").addEventListener("submit", run(async () => {
   byId("workspace").classList.toggle("compact", byId("compactNav").checked);
   byId("auth").hidden = true;
   byId("workspace").hidden = false;
-  await navigate("dashboard");
+  if (simpleMode) startComposer();
+  else await navigate("dashboard");
   loadHealth().catch(() => { byId("localStatus").textContent = "Services · vérification indisponible"; });
   if (cases.length) {
     api("/api/cases/" + cases[0].id + "/audit").then((events) => {
@@ -1278,7 +1402,7 @@ byId("create").addEventListener("submit", run(async (event) => {
     });
   } finally {
     button.disabled = false;
-    button.textContent = "Créer et lancer le dossier";
+    button.textContent = simpleMode ? "Lancer l’agent" : "Créer et lancer le dossier";
   }
   byId("composer").hidden = true;
   await refreshCases(item.id);
@@ -1289,6 +1413,8 @@ byId("create").addEventListener("submit", run(async (event) => {
   ];
   byId("draftPurchase").value = "";
   byId("draftSale").value = "";
+  byId("purchaseCount").textContent = "Choisir le dossier Achats";
+  byId("saleCount").textContent = "Choisir le dossier Ventes";
   if (uploads.length && await importFiles(selectedCase, uploads)) await refreshCases(item.id);
   byId("agentForm").elements.provider.value = byId("initialProvider").value;
   await coordinate({automatic: true});
@@ -1456,6 +1582,26 @@ byId("recoverAnalysis").addEventListener("click", run(async () => {
 byId("prepareWorkbook").addEventListener("click", run(async () => {
   await api(casePath() + "/workbook", "POST", {expected_version: selectedCase.version});
   await refreshCases(selectedCase.id);
+}));
+byId("simpleApproveFinal").addEventListener("click", run(async () => {
+  if (!selectedCase || !workbook || !["report_review","release_review"].includes(selectedCase.state)) return;
+  const id = selectedCase.id, digest = workbook.digest;
+  const button = byId("simpleApproveFinal");
+  button.disabled = true;
+  try {
+    // The explicit combined decision authorizes both operations for this exact file.
+    const base = "/api/cases/" + id;
+    if (selectedCase.state === "report_review") {
+      await api(base + "/workbook/approve", "POST", {expected_version: workbook.version, digest});
+    }
+    const confirmed = await api(base + "/workbook");
+    if (selectedCase?.id !== id || confirmed.digest !== digest) throw new Error("Le classeur a changé. Vérifiez-le à nouveau.");
+    await api(base + "/workbook/release", "POST", {expected_version: confirmed.version, digest});
+    if (selectedCase?.id === id) {
+      await refreshCases(id);
+      byId("downloadWorkbook").click();
+    }
+  } finally { button.disabled = false; }
 }));
 for (const [id, action] of [["approveWorkbook", "approve"], ["releaseWorkbook", "release"]]) {
   byId(id).addEventListener("click", run(async () => {

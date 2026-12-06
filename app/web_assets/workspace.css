@@ -218,3 +218,52 @@ table button { text-align: start; }
   .split-control input { max-width: 10rem; min-height: 1.5rem; accent-color: var(--action); }
   #reviewPanel .comparison { grid-template-columns: minmax(0, var(--source-width, 53%)) minmax(0, 1fr); }
 }
+
+/* The ordinary expert flow is a single mission workspace; the previous
+   management workspace remains accessible through the explicit advanced link. */
+.simple-only { display: none !important; }
+body.simple-mode .simple-only:not([hidden]):not(.off-view) { display: revert !important; }
+body.simple-mode .advanced-only, body.simple-mode #sidebar, body.simple-mode #toggleNav,
+body.simple-mode #pendingLink, body.simple-mode #approveWorkbook, body.simple-mode #releaseWorkbook,
+body.simple-mode #taskLabel { display: none !important; }
+body.simple-mode #workspace { display: block; }
+body.simple-mode #workspace[hidden] { display: none !important; }
+body.simple-mode .surface { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem); align-items: start; max-width: 1660px; margin: auto; }
+body.simple-mode .topbar { grid-column: 1 / -1; position: sticky; top: 0; z-index: 2; }
+body.simple-mode .topbar::before { content: "ComptaFlow"; font-size: 1.2rem; font-weight: 800; color: var(--forest); margin-right: .8rem; }
+body.simple-mode main { min-width: 0; align-content: start; }
+body.simple-mode main > section { box-shadow: none; }
+body.simple-mode .mission-progress:not([hidden]) { display: flex !important; gap: .5rem; flex-wrap: wrap; padding: .3rem 0; }
+.mission-progress > div { flex: 1 1 8rem; display: flex; align-items: center; gap: .5rem; color: #536a5d; font-size: .85rem; }
+.mission-progress > div span { display: grid; place-items: center; border-radius: 50%; width: 1.65rem; height: 1.65rem; background: #e4ebe5; flex: none; }
+.mission-progress > div[data-current="true"] { color: #174f3c; }
+.mission-progress > div[data-current="true"] span { background: #19614d; color: white; }
+.mission-progress > div[data-done="true"] span { background: #d5eadb; color: #174f3c; }
+body.simple-mode .mission-folder { padding: 1.3rem; border: 1px dashed #8da99a; background: #f6f8f4; border-radius: .65rem; min-width: 0; overflow: hidden; font-weight: 650; }
+body.simple-mode .mission-folder input { max-width: 100%; min-width: 0; font-size: .85rem; }
+body.simple-mode .mission-folder small { font-weight: normal; color: #536a5d; }
+body.simple-mode #createCase { min-height: 3rem; }
+body.simple-mode #composer { max-width: 54rem; }
+body.simple-mode .live-panel:not([hidden]) { display: flex !important; flex-direction: column; position: sticky; top: 5rem; margin: clamp(.65rem, 2vw, 1.65rem) clamp(.65rem, 2vw, 1.3rem) 0 0; border: 1px solid #dce5dd; background: white; border-radius: .7rem; padding: 1rem; max-height: calc(100vh - 6rem); min-width: 0; }
+.live-heading { display: flex; align-items: center; gap: .5rem; }
+.live-heading h2 { font-size: 1rem; margin: 0; }
+.live-dot { width: .55rem; height: .55rem; border-radius: 50%; background: #19614d; flex: none; }
+.live-events { list-style: none; margin: .25rem 0; padding: 0; overflow: auto; max-height: 58vh; min-height: 6rem; }
+.live-events li { border-left: 2px solid #dce5dd; padding: .5rem .6rem; margin-left: .2rem; overflow-wrap: anywhere; }
+.live-events strong, .live-events small { display: block; font-size: .8rem; }
+.live-events small { color: #536a5d; margin-top: .2rem; }
+.live-events li[data-state="rejected"] { border-color: #b53c43; }
+.live-events li[data-state="waiting"] { border-color: #b77918; }
+.live-events li[data-state="completed"] { border-color: #19614d; }
+.live-note { font-size: .75rem; color: #536a5d; border-top: 1px solid #dce5dd; padding-top: .75rem; }
+body.simple-mode .advanced-link { font-size: .8rem; color: #19614d; }
+body.simple-mode #extractedContent, body.simple-mode #fraudContent { max-height: 18rem; overflow: auto; }
+body.simple-mode #agentTimeline { display: none; }
+body.simple-mode .assistant-layout { grid-template-columns: minmax(0, 1fr); }
+body.simple-mode .assistant-layout > aside:first-child { display: none; }
+@media(max-width: 950px) {
+ body.simple-mode .surface { grid-template-columns: minmax(0, 1fr); }
+ body.simple-mode .live-panel:not([hidden]) { position: static; margin: 0 .65rem .8rem; max-height: 17rem; }
+ body.simple-mode .live-events { min-height: 2.5rem; max-height: 9rem; }
+ body.simple-mode .topbar { position: static; }
+}

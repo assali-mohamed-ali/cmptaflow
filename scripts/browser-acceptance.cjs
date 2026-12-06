@@ -41,7 +41,7 @@ async function main() {
       if (!(await button.isVisible())) await page.locator("#toggleNav").click();
       await button.click();
     };
-    await page.goto(process.env.DEMO_URL);
+    await page.goto(new URL("/?advanced=1", process.env.DEMO_URL).href);
     await shot("01-authentication");
     await page.locator("#token").fill("invalid-synthetic-token");
     await page.locator("#login button").click();
@@ -374,7 +374,7 @@ async function main() {
     await page.locator("#workbookPanel").waitFor();
     assert.equal(await page.locator("#reviewPanel").isVisible(), false);
     const independent = await browser.newPage();
-    await independent.goto(process.env.DEMO_URL);
+    await independent.goto(new URL("/?advanced=1", process.env.DEMO_URL).href);
     await independent.locator("#token").fill(process.env.DEMO_OTHER_EXPERT);
     await independent.locator("#login button:not(#logout)").click();
     await independent.locator("#dashboard").waitFor();

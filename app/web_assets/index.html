@@ -39,9 +39,17 @@
         <div class="crumb"><span id="pageName">Tableau de bord</span><small id="topContext"></small></div>
         <button id="pendingLink" type="button" class="quiet" hidden></button>
         <p id="modeBadge" class="pill">Analyse locale</p>
-        <button id="newCase" type="button">Nouveau dossier</button>
+        <button id="newCase" type="button">Nouvelle mission</button>
+        <button id="missionHistory" class="quiet simple-only" type="button">Mes missions</button>
+        <a class="simple-only advanced-link" href="/?advanced=1">Espace avancé</a>
+        <button id="missionLogout" class="quiet simple-only" type="button">Déconnexion</button>
       </header>
       <main id="main" tabindex="-1">
+        <div class="simple-only mission-progress" id="missionProgress" aria-label="Avancement de la mission" hidden>
+          <div><span>1</span><strong>Vérification</strong></div>
+          <div><span>2</span><strong>Anomalies et protection</strong></div>
+          <div><span>3</span><strong>Rapport final</strong></div>
+        </div>
         <section id="dashboard" data-view="dashboard">
           <h1>Tableau de bord</h1>
           <div id="stats" class="metrics"></div>
@@ -66,7 +74,8 @@
           <details><summary>Sociétés gérées</summary><div id="companies"></div><button id="addCompany" class="quiet" type="button">Ajouter une société</button></details>
         </section>
     <section id="composer" data-view="create" aria-labelledby="createHeading" hidden>
-      <h2 id="createHeading" tabindex="-1">Nouveau dossier</h2>
+      <h2 id="createHeading" tabindex="-1">Nouvelle mission comptable</h2>
+      <p class="simple-only muted">Déposez vos dossiers d’achats et de ventes, indiquez votre demande. ComptaFlow s’occupe du reste.</p>
       <details id="companyOptions">
         <summary>Ajouter une société</summary>
         <form id="companyForm">
@@ -86,14 +95,15 @@
         <fieldset>
           <legend>Factures à importer (facultatif)</legend>
           <div class="columns">
-            <label>Factures reçues · Achats<input id="draftPurchase" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple></label>
-            <label>Factures émises · Ventes<input id="draftSale" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple></label>
+            <label class="mission-folder">Factures reçues · Achats<input id="draftPurchase" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple><small id="purchaseCount" class="simple-only">Choisir le dossier Achats</small></label>
+            <label class="mission-folder">Factures émises · Ventes<input id="draftSale" type="file" accept=".json,.xml,.pdf,.png,.jpg,.jpeg" multiple><small id="saleCount" class="simple-only">Choisir le dossier Ventes</small></label>
           </div>
-          <p class="help">Vous pouvez aussi ajouter les pièces après la création du dossier.</p>
+          <p class="help">PDF, images, JSON et XML. Vous pouvez aussi ajouter des pièces ensuite.</p>
+          <button id="fileMode" class="quiet simple-only" type="button">Choisir des fichiers plutôt que des dossiers</button>
         </fieldset>
         <div>
           <p id="taskLabel">Que voulez-vous faire ?</p>
-          <div class="choices" role="group" aria-labelledby="taskLabel">
+          <div class="choices advanced-only" role="group" aria-labelledby="taskLabel">
             <button id="taskReport" type="button" aria-pressed="true" data-task="Analyse les factures, détecte les opérations suspectes et prépare le classeur comptable.">Préparer un rapport Excel</button>
             <button id="taskInvoice" type="button" aria-pressed="false" data-task="Vérifie les informations de cette facture.">Vérifier des factures</button>
             <button id="taskFraud" type="button" aria-pressed="false" data-task="Recherche les doublons et les changements suspects de RIB.">Chercher des anomalies</button>
@@ -111,7 +121,7 @@
             <small>L’envoi vers Groq demande une autorisation explicite.</small>
           </label>
         </details>
-        <button id="createCase">Créer et lancer le dossier</button>
+        <button id="createCase">Lancer l’agent</button>
       </form>
     </section>
     <section id="casePanel" data-view="assistant" hidden>
@@ -159,7 +169,7 @@
       </details>
     </section>
     <section id="documentsPage" data-view="documents" hidden>
-      <h1>Documents</h1>
+      <h1>Documents</h1><p class="simple-only muted">Validation 1 · Vérifiez les valeurs extraites à partir des pièces originales.</p><button id="extractedArtifact" class="quiet simple-only" type="button" hidden>Consulter le fichier commun</button><details id="extractedDetails" class="simple-only" hidden><summary>Fichier consolidé · extrait</summary><p id="extractedMeta"></p><pre id="extractedContent" tabindex="0"></pre></details>
       <p id="documentTip" class="help"></p>
       <form id="upload" class="stack">
         <div class="columns">
@@ -244,7 +254,7 @@
       </details>
     </section>
     <section id="fraudPanel" data-view="fraud" tabindex="-1" hidden>
-      <h2>Contrôle de fraude</h2>
+      <h2>Contrôle de fraude</h2><p class="simple-only muted">Validation 2 · Examinez les anomalies et décidez quelles factures retenir.</p><button id="fraudArtifact" class="quiet simple-only" type="button">Consulter le rapport commun</button><details id="fraudDetails" class="simple-only" hidden><summary>Rapport consolidé · anomalies</summary><pre id="fraudContent" tabindex="0"></pre></details>
       <div id="fraudMetrics" class="metrics"></div>
       <p id="historyStatus"></p>
       <div class="filters"><label>Règle <select id="fraudRule"></select></label>
@@ -254,7 +264,7 @@
       <button id="preparePrivacy" type="button" hidden>Préparer les données protégées</button>
     </section>
     <section id="privacyPanel" data-view="privacy" tabindex="-1" hidden>
-      <h2>Confidentialité</h2>
+      <h2>Confidentialité</h2><p class="simple-only muted">Validation 2 · Confirmez les données protégées. Aucune pièce originale n’est envoyée à un fournisseur distant.</p>
       <p id="privacyStatus"></p>
       <div class="columns"><div><h3>Factures du dossier</h3><div id="privateSummary"></div></div>
         <div><h3>Données préparées</h3><dl id="protectedSummary"></dl></div></div>
@@ -263,7 +273,7 @@
       <button id="approvePrivacy" type="button">Approuver ces données protégées</button>
     </section>
     <section id="analysisPanel" data-view="analysis" tabindex="-1" hidden>
-      <h2>Analyse par modèle</h2>
+      <h2>Analyse par modèle</h2><p class="simple-only muted">Validation 2 · Autorisez la requête exacte et la restauration locale des identifiants.</p>
       <p id="analysisStatus"></p><dl id="analysisSummary"></dl>
       <form id="prepareAnalysis">
         <label>Mode <select name="mode"><option value="local">Ollama local</option><option value="cloud">Groq distant</option></select></label>
@@ -291,19 +301,26 @@
       <h1>Rapports comptables</h1><div id="reportDirectoryList"></div>
     </section>
     <section id="workbookPanel" data-view="reports" tabindex="-1" hidden>
-      <h2>Rapport comptable</h2>
+      <h2>Rapport comptable</h2><p class="simple-only muted">Validation 3 · Vérifiez le classeur final, puis validez sa mise à disposition.</p>
       <p id="workbookSummary"></p>
       <details><summary>Empreinte du classeur</summary><p id="workbookDigest"></p></details>
       <div id="reportMetrics" class="metrics"></div>
       <div id="workbookSheets"></div>
       <div class="actions">
         <strong id="workbookDecision"></strong>
+        <button id="simpleApproveFinal" class="simple-only" type="button" hidden>Valider et télécharger</button>
         <button id="approveWorkbook" type="button" hidden>Approuver le classeur</button>
         <button id="releaseWorkbook" type="button" hidden>Valider la mise à disposition de ce classeur</button>
         <button id="downloadWorkbook" type="button" hidden>Télécharger le classeur Excel</button>
       </div>
     </section>
       </main>
+      <aside class="simple-only live-panel" id="livePanel" aria-label="Activité de l’agent">
+        <div class="live-heading"><span class="live-dot" aria-hidden="true"></span><h2>Activité de l’agent</h2></div>
+        <p id="liveState" class="muted" role="status">Prêt pour une mission</p>
+        <ol id="liveEvents" class="live-events" tabindex="0" aria-label="Opérations enregistrées"></ol>
+        <p class="live-note">Outils utilisés, décisions et résultats réels. Les validations restent sous votre contrôle.</p>
+      </aside>
     </div>
   </div>
   <p id="status" role="status" aria-live="polite"></p>
