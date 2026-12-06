@@ -1080,7 +1080,7 @@ async function openInvoice(id) {
   const sourceLabel = document.createElement("summary");
   sourceLabel.textContent = "Voir le contenu de la pièce";
   const sourceText = document.createElement("pre");
-  sourceText.textContent = JSON.stringify(review.source, null, 2);
+  sourceText.textContent = typeof review.source?.content === "string" ? review.source.content : JSON.stringify(review.source, null, 2);
   sourceDetails.append(sourceLabel, sourceText);
   byId("source").replaceChildren(sourceDetails);
   byId("revision").textContent = JSON.stringify(review.invoice, null, 2);

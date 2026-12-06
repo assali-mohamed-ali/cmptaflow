@@ -99,6 +99,16 @@ class WorkflowTests(unittest.TestCase):
             revision=shown["invoice"]["revision"], digest=shown["digest"],
         )
 
+    def test_xml_inspection_exposes_original_content(self):
+        body = Path(__file__).resolve().parents[1].joinpath("fixtures/purchase-invoice.xml").read_bytes()
+        invoice_id = self.workflow.upload_document(
+            self.reviewer, self.case, expected_version=1, body=body, role="purchase", kind="xml",
+            filename="purchase-invoice.xml",
+        )
+        shown = self.workflow.inspect_invoice(self.reviewer, self.case, invoice_id)
+        self.assertEqual(shown["pages"], 0)
+        self.assertIn("<invoice", shown["source"]["content"])
+
     def test_restart_scope_encryption_and_approval_invalidation(self):
         purchase, sale = self.attach()
         with self.assertRaises(AccessDenied):

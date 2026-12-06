@@ -692,9 +692,10 @@ class Workflow:
             document = self._document(db, case_id, invoice_id)
             invoice = self._invoice(db, case, document)
             extracted = self._extraction(db, case, document)
-            source = json.loads(self._source(case, document)) if extracted is None else extracted["source"]
+            body = self._source(case, document)
+            source = json.loads(body) if extracted is None else extracted["source"]
             # Visual pages belong to the original document, not to OCR or table-row metadata.
-            kind = document_adapters._format(self._source(case, document))
+            kind = document_adapters._format(body)
             pages = 0
             if kind in ("png", "jpeg"):
                 pages = 1
@@ -702,6 +703,11 @@ class Workflow:
                 pages = (extracted or {}).get("pages") or max(
                     (item.source.page or 0 for item in invoice.evidence), default=1,
                 ) or 1
+            elif kind in ("xml", "json"):
+                # Structured sources have no visual page; expose their readable
+                # original content so the expert can compare it with extraction.
+                content = body.decode("utf-8", errors="replace")[:65536]
+                source = {**source, "content": content} if isinstance(source, dict) else {"content": content}
             return {
                 "source": source, "pages": pages, "document_id": document["id"], "source_digest": document["digest"],
                 "invoice": asdict(invoice), "digest": verification.invoice_digest(invoice),
