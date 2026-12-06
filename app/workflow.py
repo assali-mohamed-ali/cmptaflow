@@ -674,8 +674,8 @@ class Workflow:
                    (sealed, status, case["id"], file_id))
 
     def register_intake(self, token, case_id, *, expected_version, files):
-        if not isinstance(files, list) or not 1 <= len(files) <= 100:
-            raise ValueError("Inscrivez entre 1 et 100 fichiers")
+        if not isinstance(files, list) or not 1 <= len(files) <= 500:
+            raise ValueError("Inscrivez entre 1 et 500 fichiers")
         with self._transaction(write=True) as db:
             session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("intake", "review"))

@@ -831,6 +831,7 @@ function renderExtractionSummary() {
   const editable = ["intake","review"].includes(item.state) && item.role === "expert_comptable";
   const summary = byId("extractionSummary");
   summary.hidden = !total && !intakeBusy;
+  if(simpleMode) byId("uploadResults").hidden = !intakeBusy;
   byId("extractionHeading").textContent = intakeBusy ? "Extraction en cours" : "Bilan de l’extraction";
   byId("extractionCounts").textContent = total + " fichier(s) · " + item.invoices.length + " extrait(s) · " + uncertain + " avec champs à vérifier · " + files.filter(file=>file.status==="failed").length + " échec(s) · " + files.filter(file=>file.status==="pending").length + " en attente · " + excluded.length + " exclu(s)";
   const issues = byId("extractionIssues");
@@ -899,6 +900,7 @@ async function resolveIntake(item,file,replacement) {
     try{if(selectedCase?.id===item.id)await refreshCases(item.id);}
     finally{intakeBusy=false;renderExtractionSummary();}
   }
+  if(selectedCase?.id===item.id&&!unresolvedIntake(selectedCase).length&&selectedCase.invoices.length&&!selectedCase.invoices.some(invoice=>!invoice.verified))await coordinate({automatic:true});
 }
 function renderDocuments() {
   if (!selectedCase) return;
@@ -1175,7 +1177,7 @@ function setReviewReady(active) {
   byId("reviewPanel").setAttribute("aria-busy", "false");
   byId("correction").inert = false;
   const invoice = selectedCase?.invoices.find(row => row.id === active.invoice.id);
-  byId("approve").disabled = selectedCase?.state !== "review" || !invoice || invoice.verified;
+  byId("approve").disabled = selectedCase?.state !== "review" || !invoice || invoice.verified || intakeBusy || unresolvedIntake(selectedCase).length > 0;
   byId("approvalHint").textContent = invoice?.verified ? "Cette révision est déjà confirmée." : "Comparez les valeurs avec la pièce originale.";
 }
 let requestedSourcePage = 1;
@@ -1810,20 +1812,18 @@ dropZone.addEventListener("drop", (event) => {
 
 async function importFiles(item, uploads) {
   if(intakeBusy)throw new Error("Une extraction est déjà en cours.");
+  if(uploads.length>500)throw new Error("Importez au maximum 500 fichiers à la fois.");
   intakeBusy=true;
   const entries=uploadQueue(uploads.map(({file})=>file));
   let version=item.version,accepted=false;
   const registered=[];
   try{
     renderExtractionSummary();
-    // Register the complete selection before extraction. Interrupted requests remain pending.
-    for(let offset=0;offset<uploads.length;offset+=5){
-      const batch=uploads.slice(offset,offset+5);
-      const result=await api("/api/cases/"+item.id+"/intake/register","POST",{
-        expected_version:version,files:batch.map(({file,role})=>({filename:file.name,role,bytes:file.size}))
-      });
-      version=result.version;registered.push(...result.ids);
-    }
+    // Register the whole selection atomically before extracting any file.
+    const manifest=await api("/api/cases/"+item.id+"/intake/register","POST",{
+      expected_version:version,files:uploads.map(({file,role})=>({filename:file.name,role,bytes:file.size}))
+    });
+    version=manifest.version;registered.push(...manifest.ids);
     for(const [index,{file,role}] of uploads.entries()){
       const entry=entries[index];
       const direction=role==="purchase"?"Achat":"Vente";
@@ -1886,7 +1886,7 @@ byId("correction").addEventListener("submit", run(async (event) => {
   if (await openCase(selectedCase.id)) await openInvoice(id);
 }));
 byId("approve").addEventListener("click", run(async () => {
-  if (!sourceReady || !review) return;
+  if (!sourceReady || !review || intakeBusy || unresolvedIntake(selectedCase).length) return;
   const active = review;
   const button = byId("approve");
   button.disabled = true;

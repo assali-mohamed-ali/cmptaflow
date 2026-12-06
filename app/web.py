@@ -49,8 +49,8 @@ def _body(environ, limit):
     return environ["wsgi.input"].read(size)
 
 
-def _json_body(environ, *fields):
-    value = json.loads(_body(environ, 8192))
+def _json_body(environ, *fields, limit=8192):
+    value = json.loads(_body(environ, limit))
     if type(value) is not dict or value.keys() != set(fields):
         raise ValueError("Unexpected or missing request fields")
     return value
@@ -151,7 +151,7 @@ def _api(workflow, environ, method, path):
             binding = tuple(query[k][0] for k in keys)
         return workflow.invoice_page(token, case_id, invoice_id, int(number), binding)
     if method == "POST" and action == "intake/register":
-        return workflow.register_intake(token, case_id, **_json_body(environ, "expected_version", "files"))
+        return workflow.register_intake(token, case_id, **_json_body(environ, "expected_version", "files", limit=1024 * 1024))
     intake = re.fullmatch(r"intake/([0-9a-f-]{36})/(source|retry|exclude)", action or "")
     if intake:
         file_id, operation = intake.groups()
@@ -194,6 +194,10 @@ def _api(workflow, environ, method, path):
                     message = "Ce fichier est identique à une pièce déjà importée."
                 elif message.startswith("Supported sources"):
                     message = "Format non reconnu ou fichier endommagé."
+                elif "Tesseract could not read" in message:
+                    message = "Le moteur OCR n’a pas pu lire cette pièce avec les langues configurées."
+                elif "PDF could not be decoded" in message:
+                    message = "Le document PDF ne peut pas être décodé."
                 elif "image could not be decoded" in message:
                     message = "L’image ne peut pas être décodée."
                 elif "no invoice" in message.lower() or "aucune ligne" in message.lower():

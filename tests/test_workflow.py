@@ -650,3 +650,41 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(snapshot["intake_files"][0]["status"],"extracted")
         self.assertEqual(snapshot["intake_files"][0]["invoice_id"],invoice)
         self.assertEqual(len(snapshot["invoices"]),1)
+
+    def test_tracked_intake_http_fail_retry_duplicate_and_scope(self):
+        app = make_app(self.workflow)
+        root = "/api/cases/" + self.case
+        def call(method, path, body=b"", token=None, **headers):
+            env = {"REQUEST_METHOD":method,"PATH_INFO":root+path,
+                   "HTTP_AUTHORIZATION":"Bearer "+(token or self.reviewer),
+                   "CONTENT_LENGTH":str(len(body)),"wsgi.input":BytesIO(body),**headers}
+            statuses = []
+            payload = b"".join(app(env,lambda status, response_headers: statuses.append(status)))
+            return statuses[0],payload
+        _, raw = call("POST","/intake/register",json.dumps({"expected_version":1,"files":[
+            {"filename":"broken.png","role":"purchase","bytes":7},
+            {"filename":"copy.json","role":"purchase","bytes":len(PURCHASE)}]}).encode())
+        registered = json.loads(raw)
+        first, second = registered["ids"]
+        status, raw = call("POST",f"/intake/{first}/retry",b"invalid",
+            HTTP_X_CASE_VERSION=str(registered["version"]),HTTP_X_AGENT_ROUTING="0")
+        self.assertEqual(status,"200 OK")
+        failed = json.loads(raw)
+        self.assertEqual(failed["status"],"failed")
+        self.assertIn("Format non reconnu",failed["reason"])
+        self.assertEqual(call("GET",f"/intake/{first}/source")[1],b"invalid")
+        self.assertEqual(call("GET",f"/intake/{first}/source",token=self.other)[0],"403 Forbidden")
+        status, raw = call("POST",f"/intake/{first}/retry",PURCHASE,
+            HTTP_X_CASE_VERSION=str(failed["version"]),HTTP_X_DOCUMENT_NAME="fixed.json",HTTP_X_AGENT_ROUTING="0")
+        self.assertEqual(status,"200 OK")
+        success = json.loads(raw)
+        self.assertEqual(success["status"],"extracted")
+        status, raw = call("POST",f"/intake/{second}/retry",PURCHASE,
+            HTTP_X_CASE_VERSION=str(success["version"]),HTTP_X_AGENT_ROUTING="0")
+        self.assertEqual(status,"200 OK")
+        duplicate = json.loads(raw)
+        self.assertEqual(duplicate["status"],"failed")
+        self.assertIn("identique",duplicate["reason"])
+        snapshot = self.workflow.snapshot(self.reviewer,self.case)
+        self.assertEqual([row["status"] for row in snapshot["intake_files"]],["extracted","failed"])
+        self.assertEqual(len(snapshot["invoices"]),1)
