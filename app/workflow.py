@@ -79,6 +79,12 @@ CREATE TABLE IF NOT EXISTS documents(
     invoice_id TEXT NOT NULL, body BLOB NOT NULL, digest TEXT NOT NULL,
     PRIMARY KEY(case_id, id), UNIQUE(case_id, invoice_id)
 );
+CREATE TABLE IF NOT EXISTS intake_files(
+    case_id TEXT NOT NULL REFERENCES cases(id), id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','failed','extracted','excluded')),
+    metadata BLOB NOT NULL, body BLOB, invoice_id TEXT,
+    PRIMARY KEY(case_id,id)
+);
 CREATE TABLE IF NOT EXISTS document_details(
     case_id TEXT NOT NULL, document_id TEXT NOT NULL, body BLOB NOT NULL,
     PRIMARY KEY(case_id, document_id),
@@ -173,13 +179,13 @@ class Workflow:
         self.cipher = AESGCM(key)
         with self._transaction(write=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 4:
+            if version > 5:
                 raise ValueError("This database requires a newer ComptaFlow version")
             for statement in SCHEMA.strip().split(";"):
                 if statement.strip():
                     db.execute(statement)
-            if version < 4:
-                db.execute("PRAGMA user_version = 4")
+            if version < 5:
+                db.execute("PRAGMA user_version = 5")
 
     @contextmanager
     def _transaction(self, *, write=False):
@@ -593,6 +599,7 @@ class Workflow:
                     "totals": asdict(invoice.declared), "currency": invoice.currency,
                     **self._document_details(db, case, document),
                     "verified": approvals.get((invoice.id, invoice.revision)) == digest,
+                    "uncertain_fields": sum(e.status.value in ("missing", "uncertain") for e in invoice.evidence),
                 })
             return {
                 "conversation": [json.loads(self._open(turn["body"], case["client_id"], case_id, "turn", str(turn["sequence"])))
@@ -603,6 +610,7 @@ class Workflow:
                 "version": case["version"], "state": case["state"],
                 "missing_roles": plan.intake.missing_roles, "invoices": summary,
                 "plan": asdict(plan), "assessed_intent": intent,
+                "intake_files": self._intake_summary(db, case),
             }
 
     def extraction_dataset(self, token, case_id):
@@ -623,7 +631,8 @@ class Workflow:
                     "verified": approvals.get((invoice.id, invoice.revision)) == digest,
                     "invoice": asdict(invoice),
                 })
-            payload = {"case_id": case_id, "version": case["version"], "period": case["period"], "invoices": rows}
+            payload = {"case_id": case_id, "version": case["version"], "period": case["period"], "invoices": rows,
+                       "intake_files": self._intake_summary(db, case)}
             body = json.dumps(payload, default=verification._encode, sort_keys=True, ensure_ascii=False).encode()
             return {"name": "extracted_invoices.json", "digest": _digest(body), "data": payload}
 
@@ -644,7 +653,121 @@ class Workflow:
     def upload_json(self, token, case_id, *, expected_version, body, role):
         return self.upload_document(token, case_id, expected_version=expected_version, body=body, role=role, kind="json")
 
-    def upload_document(self, token, case_id, *, expected_version, body, role, kind, filename=None):
+    def _intake_metadata(self, case, row):
+        return json.loads(self._open(row["metadata"], case["client_id"], case["id"], "intake-meta", row["id"]))
+
+    def _intake_summary(self, db, case):
+        return [{"id": row["id"], "status": row["status"], "invoice_id": row["invoice_id"],
+                 "has_source": row["body"] is not None, **self._intake_metadata(case, row)}
+                for row in db.execute("SELECT * FROM intake_files WHERE case_id=? ORDER BY rowid", (case["id"],))]
+
+    def _intake_row(self, db, case, file_id):
+        row = db.execute("SELECT * FROM intake_files WHERE case_id=? AND id=?", (case["id"], file_id)).fetchone()
+        if row is None:
+            raise AccessDenied("Fichier indisponible")
+        return row
+
+    def _save_intake_metadata(self, db, case, file_id, metadata, status):
+        sealed = self._seal(json.dumps(metadata, ensure_ascii=False).encode(),
+                            case["client_id"], case["id"], "intake-meta", file_id)
+        db.execute("UPDATE intake_files SET metadata=?,status=? WHERE case_id=? AND id=?",
+                   (sealed, status, case["id"], file_id))
+
+    def register_intake(self, token, case_id, *, expected_version, files):
+        if not isinstance(files, list) or not 1 <= len(files) <= 100:
+            raise ValueError("Inscrivez entre 1 et 100 fichiers")
+        with self._transaction(write=True) as db:
+            session = self._session(db, token)
+            case = self._case(db, session, case_id, expected_version, states=("intake", "review"))
+            ids = []
+            for file in files:
+                if type(file) is not dict or set(file) != {"filename","role","bytes"}:
+                    raise ValueError("Métadonnées de fichier invalides")
+                name, role, size = file["filename"], file["role"], file["bytes"]
+                if not isinstance(name, str) or not name.strip() or len(name)>255 or any(not c.isprintable() for c in name):
+                    raise ValueError("Nom de fichier invalide")
+                if role not in ingestion.REQUIRED or type(size) is not int or size < 0:
+                    raise ValueError("Type ou taille de fichier invalide")
+                file_id = str(uuid4())
+                reason = "Le fichier est vide." if size == 0 else "Le fichier dépasse la limite de 5 Mio." if size > document_formats.MAX_DOCUMENT_BYTES else None
+                metadata = {"filename": name, "role": role, "bytes": size, "reason": reason,
+                            "format": None, "decision_reason": None}
+                sealed = self._seal(json.dumps(metadata).encode(), case["client_id"], case_id, "intake-meta", file_id)
+                db.execute("INSERT INTO intake_files VALUES (?,?,?,?,?,?)",
+                           (case_id,file_id,"failed" if reason else "pending",sealed,None,None))
+                ids.append(file_id)
+            version = self._change(db, case, session, case["state"], "intake.registered")
+            return {"ids": ids, "version": version}
+
+    def prepare_intake_source(self, token, case_id, file_id, *, expected_version, body=None, filename=None):
+        with self._transaction(write=True) as db:
+            session = self._session(db, token)
+            case = self._case(db, session, case_id, expected_version, states=("intake","review"))
+            row = self._intake_row(db, case, file_id)
+            if row["status"] not in ("pending","failed"):
+                raise Conflict("Ce fichier est déjà résolu")
+            meta = self._intake_metadata(case,row)
+            if body is None:
+                if row["body"] is None:
+                    raise ValueError("La pièce originale doit être fournie à nouveau")
+                body = self._open(row["body"],case["client_id"],case_id,"intake-source",file_id)
+            else:
+                if not 0 < len(body) <= document_formats.MAX_DOCUMENT_BYTES:
+                    raise ValueError("La pièce dépasse la taille autorisée ou est vide")
+                if filename is not None:
+                    if not isinstance(filename,str) or not filename.strip() or len(filename)>255 or any(not c.isprintable() for c in filename):
+                        raise ValueError("Nom de fichier invalide")
+                    meta["filename"] = filename
+                meta["bytes"] = len(body)
+                db.execute("UPDATE intake_files SET body=? WHERE case_id=? AND id=?",
+                           (self._seal(body,case["client_id"],case_id,"intake-source",file_id),case_id,file_id))
+            meta["reason"] = None
+            meta["format"] = None
+            self._save_intake_metadata(db,case,file_id,meta,"pending")
+            version = self._change(db,case,session,case["state"],"intake.started",file_id,_digest(body))
+            return body, meta, version
+
+    def fail_intake(self, token, case_id, file_id, *, expected_version, reason, detected=None):
+        with self._transaction(write=True) as db:
+            session = self._session(db,token)
+            case = self._case(db,session,case_id,expected_version,states=("intake","review"))
+            row = self._intake_row(db,case,file_id)
+            if row["status"] != "pending":
+                raise Conflict("Ce fichier n'est plus en cours de traitement")
+            meta = self._intake_metadata(case,row)
+            meta.update(reason=str(reason)[:512],format=detected)
+            self._save_intake_metadata(db,case,file_id,meta,"failed")
+            return self._change(db,case,session,case["state"],"intake.failed",file_id)
+
+    def exclude_intake(self, token, case_id, file_id, *, expected_version, reason):
+        if not isinstance(reason,str) or not reason.strip() or len(reason)>512:
+            raise ValueError("Justifiez l'exclusion du fichier")
+        with self._transaction(write=True) as db:
+            session = self._session(db,token)
+            case = self._case(db,session,case_id,expected_version,states=("intake","review"))
+            row = self._intake_row(db,case,file_id)
+            if row["status"] not in ("pending","failed"):
+                raise Conflict("Ce fichier est déjà résolu")
+            meta = self._intake_metadata(case,row)
+            meta["decision_reason"] = reason.strip()
+            self._save_intake_metadata(db,case,file_id,meta,"excluded")
+            return self._change(db,case,session,case["state"],"intake.excluded",file_id)
+
+    def intake_source(self, token, case_id, file_id):
+        with self._transaction() as db:
+            session = self._session(db,token)
+            case = self._case(db,session,case_id)
+            row = self._intake_row(db,case,file_id)
+            if row["body"] is None:
+                raise ValueError("La pièce originale n'a pas été conservée")
+            return self._open(row["body"],case["client_id"],case_id,"intake-source",file_id)
+
+    @staticmethod
+    def _require_resolved_intake(db, case_id):
+        if db.execute("SELECT 1 FROM intake_files WHERE case_id=? AND status IN ('pending','failed') LIMIT 1",(case_id,)).fetchone():
+            raise Conflict("Résolvez les fichiers non extraits avant de vérifier les factures.")
+
+    def upload_document(self, token, case_id, *, expected_version, body, role, kind, filename=None, intake_id=None):
         if filename is not None:
             filename = filename.replace("\\", "/").rsplit("/", 1)[-1]
             if not filename.strip() or len(filename) > 255 or any(not char.isprintable() for char in filename):
@@ -661,6 +784,14 @@ class Workflow:
         with self._transaction(write=True) as db:
             session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("intake", "review"))
+            if intake_id is not None:
+                tracked = self._intake_row(db, case, intake_id)
+                if tracked["status"] != "pending" or tracked["body"] is None:
+                    raise Conflict("Le fichier n’est pas en cours d’extraction")
+                meta = self._intake_metadata(case, tracked)
+                original = self._open(tracked["body"],case["client_id"],case_id,"intake-source",intake_id)
+                if original != body or meta["role"] != role or meta["filename"] != filename:
+                    raise Conflict("La pièce enregistrée a changé")
             existing = db.execute(
                 "SELECT invoice_id FROM documents WHERE case_id = ? AND digest = ?", (case_id, digest),
             ).fetchone()
@@ -674,6 +805,10 @@ class Workflow:
             if extraction is not None:
                 mapped = self._seal(json.dumps(extraction).encode(), case["client_id"], case_id, "extraction", document_id)
                 db.execute("INSERT INTO extractions VALUES (?, ?, ?)", (case_id, document_id, mapped))
+            if intake_id is not None:
+                meta.update(reason=None, format=document_adapters._format(body))
+                self._save_intake_metadata(db,case,intake_id,meta,"extracted")
+                db.execute("UPDATE intake_files SET invoice_id=?,body=NULL WHERE case_id=? AND id=?", (invoice.id,case_id,intake_id))
             version = self._change(db, case, session, "review", "document.uploaded", document_id, digest)
             if extraction and isinstance(extraction.get("source"), dict):
                 methods = {row.get("method") for row in extraction["source"].get("rows", ())}
@@ -752,6 +887,7 @@ class Workflow:
         with self._transaction(write=True) as db:
             session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("review",))
+            self._require_resolved_intake(db, case_id)
             invoice = self._invoice(db, case, self._document(db, case_id, invoice_id))
             approval = verification.approve(invoice, expected_revision=revision, expected_digest=digest, reviewer=session.actor)
             inserted = db.execute(
@@ -766,6 +902,7 @@ class Workflow:
         with self._transaction(write=True) as db:
             session = self._session(db, token)
             case = self._case(db, session, case_id, expected_version, states=("review",))
+            self._require_resolved_intake(db, case_id)
             invoices = [self._invoice(db, case, row) for row in self._documents(db, case_id)]
             verification.require_verified(
                 invoices, self._approvals(db, case), case_id=case_id, client_id=case["client_id"],

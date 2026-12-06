@@ -20,7 +20,8 @@ from wsgiref.simple_server import WSGIServer, make_server
 from cryptography.exceptions import InvalidTag
 
 from app import model_dispatch
-from app.agent import Agent, assess_intake, choose_parser
+from app.agent import Agent, AgentUnavailable, assess_intake, choose_parser
+from app.ingestion import IntakeError
 from app.document_adapters import _format
 from app.document_formats import MAX_DOCUMENT_BYTES
 from app.local_agent import TOOLS
@@ -149,6 +150,62 @@ def _api(workflow, environ, method, path):
                 raise ValueError("Invalid document context")
             binding = tuple(query[k][0] for k in keys)
         return workflow.invoice_page(token, case_id, invoice_id, int(number), binding)
+    if method == "POST" and action == "intake/register":
+        return workflow.register_intake(token, case_id, **_json_body(environ, "expected_version", "files"))
+    intake = re.fullmatch(r"intake/([0-9a-f-]{36})/(source|retry|exclude)", action or "")
+    if intake:
+        file_id, operation = intake.groups()
+        if method == "GET" and operation == "source":
+            return workflow.intake_source(token, case_id, file_id)
+        if method == "POST" and operation == "exclude":
+            return {"version": workflow.exclude_intake(token, case_id, file_id, **_json_body(environ,"expected_version","reason"))}
+        if method == "POST" and operation == "retry":
+            version = int(environ.get("HTTP_X_CASE_VERSION","0"))
+            size = int(environ.get("CONTENT_LENGTH") or "0")
+            body = _body(environ, MAX_DOCUMENT_BYTES) if size else None
+            name = environ.get("HTTP_X_DOCUMENT_NAME")
+            body, meta, version = workflow.prepare_intake_source(token,case_id,file_id,expected_version=version,body=body,
+                                      filename=unquote(name,errors="strict") if name else None)
+            run_id, detected, selected = str(uuid4()), None, None
+            tool = "inspect_file"
+            def trace(name, status):
+                workflow.audit_agent(token,case_id,run_id=run_id,tool=name,status=status,input_version=version)
+            try:
+                trace(tool,"started")
+                detected = _format(body)
+                trace(tool,"completed")
+                kind = "image" if detected in ("png","jpeg") else detected
+                from app.agent import PARSERS
+                tool = "select_parser"
+                if environ.get("HTTP_X_AGENT_ROUTING") != "0":
+                    trace(tool,"started")
+                    selected = choose_parser(kind,kind)
+                    trace(tool,"completed")
+                tool = PARSERS[kind]
+                trace(tool,"started")
+                invoice_id = workflow.upload_document(token,case_id,expected_version=version,body=body,role=meta["role"],
+                                 kind=kind,filename=meta["filename"],intake_id=file_id)
+            except (IntakeError, AgentUnavailable, ValueError) as error:
+                if isinstance(error, Conflict) and str(error) != "This document is already attached to the case":
+                    raise
+                trace(tool,"rejected")
+                message = str(error)
+                if message == "This document is already attached to the case":
+                    message = "Ce fichier est identique à une pièce déjà importée."
+                elif message.startswith("Supported sources"):
+                    message = "Format non reconnu ou fichier endommagé."
+                elif "image could not be decoded" in message:
+                    message = "L’image ne peut pas être décodée."
+                elif "no invoice" in message.lower() or "aucune ligne" in message.lower():
+                    message = "Aucune ligne de facture exploitable n’a été détectée."
+                elif "unencrypted PDF" in message:
+                    message = "Le PDF est protégé, invalide ou dépasse le nombre de pages autorisé."
+                elif isinstance(error,AgentUnavailable):
+                    message = "L’agent local n’a pas pu sélectionner un outil d’extraction."
+                version = workflow.fail_intake(token,case_id,file_id,expected_version=version,reason=message,detected=detected)
+                return {"status":"failed","version":version,"reason":message,"format":detected}
+            trace(tool,"completed")
+            return {"status":"extracted","id":invoice_id,"agent_tool":selected,"format":detected,"bytes":len(body),"version":version+1}
     if method == "POST" and action == "documents":
         version = int(environ.get("HTTP_X_CASE_VERSION", "0"))
         role = environ.get("HTTP_X_DOCUMENT_ROLE")
@@ -325,6 +382,9 @@ def make_app(workflow, *, local_token=None):
                     if path.endswith("/workbook/download"):
                         content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                         download = [("Content-Disposition", 'attachment; filename="comptaflow.xlsx"')]
+                    elif re.search(r"/intake/[0-9a-f-]{36}/source$",path):
+                        content_type = "application/octet-stream"
+                        download = [("Content-Disposition", 'attachment; filename="piece-originale"')]
                     else:
                         content_type = "image/png"
                 else:
