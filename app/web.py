@@ -150,6 +150,8 @@ def _api(workflow, environ, method, path):
                 raise ValueError("Invalid document context")
             binding = tuple(query[k][0] for k in keys)
         return workflow.invoice_page(token, case_id, invoice_id, int(number), binding)
+    if method == "POST" and action == "reference-history":
+        return workflow.import_reference_history(token,case_id,expected_version=int(environ.get("HTTP_X_CASE_VERSION","0")),body=_body(environ,1024*1024))
     if method == "POST" and action == "intake/register":
         return workflow.register_intake(token, case_id, **_json_body(environ, "expected_version", "files", limit=1024 * 1024))
     intake = re.fullmatch(r"intake/([0-9a-f-]{36})/(source|retry|exclude)", action or "")

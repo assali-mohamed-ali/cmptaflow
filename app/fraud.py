@@ -20,6 +20,9 @@ class Rule(StrEnum):
     OUTSIDE_PERIOD = "outside_period"
     CREDIT_WITHOUT_ORIGIN = "credit_without_origin"
     INCOMPLETE_DATA = "incomplete_data"
+    BELOW_THRESHOLD = "below_threshold"
+    UNKNOWN_SUPPLIER = "unknown_supplier"
+    RELATED_PARTY = "related_party"
 
 
 class Decision(StrEnum):

@@ -130,7 +130,7 @@ async function refreshLive() {
     if (liveCase !== id) return;
     const visible = events.filter(e => e.event.startsWith("agent.") || [
       "case.created", "document.uploaded", "invoice.approved", "invoice.corrected", "intake.registered", "intake.started", "intake.failed", "intake.excluded",
-      "fraud.screened", "fraud.disposition", "privacy.tokenized", "privacy.approved",
+      "history.imported","history.screened","fraud.screened", "fraud.disposition", "privacy.tokenized", "privacy.approved",
       "analysis.approved", "workbook.approved", "workbook.released", "workbook.downloaded"
     ].includes(e.event));
     if (!events.length) return;
@@ -913,6 +913,8 @@ function renderExtractionSummary() {
   const uncertain = item.invoices.filter(invoice => invoice.uncertain_fields > 0).length;
   const remaining = item.invoices.filter(invoice => !invoice.verified).length;
   const editable = ["intake","review"].includes(item.state) && item.role === "expert_comptable";
+  byId("referenceHistoryForm").hidden=!editable;
+  byId("referenceHistoryStatus").textContent=item.reference_history?item.reference_history.count+" référence(s) importée(s) et conservée(s) localement.":"Aucun historique externe importé. Les anciens dossiers de cette société restent utilisés.";
   const summary = byId("extractionSummary");
   summary.hidden = !total && !intakeBusy;
   if(simpleMode)renderLivePlan(item);
@@ -991,6 +993,17 @@ async function resolveIntake(item,file,replacement) {
     if(!await continueAfterVerification(item.id)) await coordinate({automatic:true});
   }
 }
+byId("referenceHistoryForm").addEventListener("submit",run(async event=>{
+  const item=selectedCase;
+  const file=event.target.elements.file.files[0];
+  if(!item||!file||intakeBusy)return;
+  const button=event.target.querySelector("button");
+  button.disabled=true;
+  try{
+    await api("/api/cases/"+item.id+"/reference-history","POST",file,{"X-Case-Version":item.version});
+    if(selectedCase?.id===item.id)await refreshCases(item.id);
+  }finally{button.disabled=false;}
+}));
 function renderDocuments() {
   if (!selectedCase) return;
   renderExtractionSummary();
@@ -1390,6 +1403,7 @@ const fraudRules = {
   near_duplicate: "Doublon potentiel", bank_change: "Changement de RIB",
   abnormal_amount: "Montant inhabituel", supplier_behavior: "Fréquence inhabituelle du fournisseur",
   outside_period: "Facture hors période", incomplete_data: "Contrôle incomplet", credit_without_origin: "Avoir sans origine vérifiée",
+  below_threshold:"Montant proche du seuil",unknown_supplier:"Fournisseur hors registre",related_party:"Partie liée",
 };
 
 function showFraud(data) {
@@ -1565,6 +1579,8 @@ byId("fraudStatus").addEventListener("change", renderFraud);
 function explainFinding(finding) {
   const {rule, observed, expected} = finding;
   if (rule === "outside_period") return "Date de la pièce : " + observed + " · période demandée : " + expected;
+  if (rule === "below_threshold") return "Montant "+money(observed)+" · seuil déclaré "+money(expected);
+  if (["unknown_supplier","related_party"].includes(rule)) return observed+" · "+expected;
   if (rule === "incomplete_data" || rule === "credit_without_origin") return observed + " · " + expected;
   if (rule === "duplicate" && observed === "duplicate sales reference") return "Ce numéro de vente est déjà utilisé.";
   if (rule === "duplicate") return observed === "document digest"

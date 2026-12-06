@@ -102,7 +102,7 @@ def screen_history(records, history, *, client_id, case_id):
         elif not comparable and not same_day_peers:
             insufficient.append((_revision(invoice), Rule.NEAR_DUPLICATE))
 
-        gross_history = tuple(item for item in comparable if item.invoice.declared.gross is not None)
+        gross_history = tuple(item for item in comparable if item.invoice.declared.gross is not None and item.invoice.declared.gross>0)
         baseline = median([item.invoice.declared.gross for item in gross_history]) if len(gross_history) >= 5 else None
         gross = invoice.declared.gross
         if baseline is None or baseline <= 0 or gross is None:
