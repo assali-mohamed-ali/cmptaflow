@@ -343,6 +343,15 @@ class Agent:
             status = "waiting" if pending else "completed"
             trace = {"tool": action, "stage": state["stage"], "version": case["version"], "status": status,
                      "at": datetime.now(timezone.utc).isoformat()}
+            # Durable action events are available during a long-running tool call.
+            workflow.audit_agent(
+                token, case_id, run_id=state["run_id"], tool=action,
+                status="selected", input_version=state["version"],
+            )
+            workflow.audit_agent(
+                token, case_id, run_id=state["run_id"], tool=action,
+                status="started", input_version=state["version"],
+            )
             suggested_field = None
             if action == "suggest_source_candidate":
                 for invoice_id, field in case["plan"]["missing_fields"][:4]:

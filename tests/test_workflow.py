@@ -516,3 +516,18 @@ class WorkflowTests(unittest.TestCase):
                 result = str(self.workflow.workbook_preview(self.reviewer, self.case)["sheets"])
                 for field, value in fields.items():
                     self.assertEqual(value in result, field in selection, field)
+
+
+    def test_consolidated_extraction_artifact_is_scoped_and_versioned(self):
+        purchase, sale = self.attach()
+        artifact = self.workflow.extraction_dataset(self.reviewer, self.case)
+        self.assertEqual(artifact["name"], "extracted_invoices.json")
+        self.assertEqual({row["id"] for row in artifact["data"]["invoices"]}, {purchase, sale})
+        self.assertEqual(len(artifact["digest"]), 64)
+        self.assertTrue(all(row["description"] for row in artifact["data"]["invoices"]))
+        with self.assertRaises(AccessDenied):
+            self.workflow.extraction_dataset(self.other, self.case)
+        self.approve(purchase)
+        revised = self.workflow.extraction_dataset(self.reviewer, self.case)
+        self.assertNotEqual(artifact["digest"], revised["digest"])
+        self.assertTrue(next(row for row in revised["data"]["invoices"] if row["id"] == purchase)["verified"])

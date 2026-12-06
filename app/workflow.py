@@ -562,6 +562,7 @@ class Workflow:
                 summary.append({
                     "id": invoice.id, "direction": invoice.direction, "revision": invoice.revision,
                     "reference": invoice.reference, "digest": digest,
+                    "description": " ; ".join(line.description for line in invoice.lines if line.description)[:240] or None,
                     "supplier": invoice.supplier.name if invoice.supplier else None, "issued_on": invoice.issued_on,
                     "totals": asdict(invoice.declared), "currency": invoice.currency,
                     **self._document_details(db, case, document),
@@ -577,6 +578,28 @@ class Workflow:
                 "missing_roles": plan.intake.missing_roles, "invoices": summary,
                 "plan": asdict(plan), "assessed_intent": intent,
             }
+
+    def extraction_dataset(self, token, case_id):
+        """One versioned logical JSON artifact, projected from authenticated local records."""
+        with self._transaction() as db:
+            session = self._session(db, token)
+            case = self._case(db, session, case_id)
+            approvals = {(a.invoice_id, a.revision): a.invoice_digest for a in self._approvals(db, case)}
+            rows = []
+            for document in self._documents(db, case_id):
+                invoice = self._invoice(db, case, document)
+                digest = verification.invoice_digest(invoice)
+                rows.append({
+                    "id": invoice.id, "document_id": document["id"], "source_digest": document["digest"],
+                    "revision_digest": digest,
+                    "description": " ; ".join(line.description for line in invoice.lines if line.description)[:240] or None,
+                    **self._document_details(db, case, document),
+                    "verified": approvals.get((invoice.id, invoice.revision)) == digest,
+                    "invoice": asdict(invoice),
+                })
+            payload = {"case_id": case_id, "version": case["version"], "period": case["period"], "invoices": rows}
+            body = json.dumps(payload, default=verification._encode, sort_keys=True, ensure_ascii=False).encode()
+            return {"name": "extracted_invoices.json", "digest": _digest(body), "data": payload}
 
     def suggest_correction(self, token, case_id, invoice_id, *, field):
         if not isinstance(field, str):

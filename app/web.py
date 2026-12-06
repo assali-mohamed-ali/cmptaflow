@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 from urllib.parse import parse_qs, unquote
 from urllib.request import ProxyHandler, build_opener
+from uuid import uuid4
 from socketserver import ThreadingMixIn
 from wsgiref.simple_server import WSGIServer, make_server
 
@@ -103,6 +104,10 @@ def _api(workflow, environ, method, path):
         return Agent(workflow).status(token, case_id)
     if method == "POST" and action == "agent":
         return Agent(workflow).advance(token, case_id, **_json_body(environ, "expected_version", "provider"))
+    if method == "GET" and action == "artifacts/extracted":
+        return workflow.extraction_dataset(token, case_id)
+    if method == "GET" and action == "artifacts/fraud":
+        return {"name": "fraud_report.json", "data": workflow.fraud_report(token, case_id)}
     if method == "GET" and action == "audit":
         return workflow.audit(token, case_id)
     if method == "GET" and action == "fraud":
@@ -144,13 +149,32 @@ def _api(workflow, environ, method, path):
         detected = _format(body)
         kind = "image" if detected in ("png", "jpeg") else detected
         selected = None
+        run_id = str(uuid4())
+        from app.agent import PARSERS
+        tool = PARSERS[kind]
+        def trace(name, status):
+            workflow.audit_agent(token, case_id, run_id=run_id, tool=name,
+                                 status=status, input_version=version)
         if environ.get("HTTP_X_AGENT_ROUTING") != "0":
-            selected = choose_parser(kind, kind)
+            trace("select_parser", "started")
+            try:
+                selected = choose_parser(kind, kind)
+            except Exception:
+                trace("select_parser", "rejected")
+                raise
+            trace("select_parser", "completed")
+            trace(tool, "selected")
         header = environ.get("HTTP_X_DOCUMENT_NAME")
-        invoice_id = workflow.upload_document(
-            token, case_id, expected_version=version, body=body, role=role, kind=kind,
-            filename=unquote(header, errors="strict") if header is not None else None,
-        )
+        trace(tool, "started")
+        try:
+            invoice_id = workflow.upload_document(
+                token, case_id, expected_version=version, body=body, role=role, kind=kind,
+                filename=unquote(header, errors="strict") if header is not None else None,
+            )
+        except Exception:
+            trace(tool, "rejected")
+            raise
+        trace(tool, "completed")
         return {"id": invoice_id, "agent_tool": selected, "format": detected, "bytes": len(body)}
     if method == "POST" and action == "verify":
         payload = _json_body(environ, "expected_version")
