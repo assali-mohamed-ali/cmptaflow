@@ -621,7 +621,8 @@ function renderAgent(state) {
   if (state.pending || state.error) {
     byId("conversation").append(element("p", byId("agentStatus").textContent));
   }
-  updateMode(state.provider);
+  // The frozen request is authoritative for display; a paused graph retains its original provider.
+  updateMode(analysisReview?.mode || state.provider);
 }
 
 function renderAssistant(item) {
@@ -2172,6 +2173,7 @@ byId("approvePrivacy").addEventListener("click", run(async () => {
     button.disabled = false;
     if (selectedCase?.id === item.id) await refreshCases(item.id);
   }
+  if (selectedCase?.id === item.id) await coordinate({automatic:true});
 }));
 byId("prepareAnalysis").addEventListener("submit", run(async (event) => {
   await api(casePath() + "/analysis", "POST", {
@@ -2181,6 +2183,7 @@ byId("prepareAnalysis").addEventListener("submit", run(async (event) => {
   byId("agentForm").elements.provider.value = event.target.elements.mode.value;
   updateMode(event.target.elements.mode.value);
   await refreshCases(selectedCase.id);
+  await coordinate({automatic:true});
 }));
 byId("approveAnalysis").addEventListener("submit", run(async (event) => {
   await api(casePath() + "/analysis/approve", "POST", {
