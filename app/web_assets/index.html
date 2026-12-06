@@ -60,7 +60,7 @@
             <label>Statut <select id="caseStatusFilter"></select></label>
             <label>Tri <select id="caseSort"><option value="activity">Activité récente</option><option value="company">Société</option><option value="period">Période</option></select></label>
           </div>
-          <div id="caseTable"></div>
+          <div id="caseTable"></div><div id="caseTablePages" class="actions paginator"></div>
           <label class="compact-select">Ouvrir un dossier <select id="caseList"></select></label>
           <details><summary>Sociétés gérées</summary><div id="companies"></div><button id="addCompany" class="quiet" type="button">Ajouter une société</button></details>
         </section>
@@ -174,7 +174,7 @@
         <p id="invoiceCount" class="help"></p>
         <div class="filters"><label>Rechercher une facture <input id="documentSearch" type="search" placeholder="Référence, fichier ou fournisseur"></label>
           <label>Vérification <select id="documentStatus"><option value="">Toutes</option><option value="pending">À vérifier</option><option value="verified">Vérifiées</option></select></label></div>
-        <div id="invoices"></div>
+        <div id="invoices"></div><div id="invoicesPages" class="actions paginator"></div>
       </details>
     </section>
     <section id="auditPage" data-view="audit" hidden>
@@ -182,7 +182,7 @@
       <div class="filters"><label>Rechercher une opération <input id="auditSearch" type="search"></label>
         <label>Origine <select id="auditKind"><option value="">Toutes</option><option value="expert">Expert</option><option value="agent">Assistant</option><option value="system">Système</option></select></label></div>
       <button id="showAudit" type="button" class="quiet">Actualiser le journal</button>
-      <div id="audit"></div>
+      <div id="audit"></div><div id="auditPages" class="actions paginator"></div>
     </section>
     <section id="settings" data-view="settings">
       <h1>Paramètres</h1><h2>Profil expert</h2><dl id="profileInfo"></dl>

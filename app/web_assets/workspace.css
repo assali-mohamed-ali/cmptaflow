@@ -167,3 +167,5 @@ table button { text-align: start; }
 #caseTable td:first-child, #invoices td:first-child { min-width: 10rem; }
 #findings form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .5rem; margin-top: .75rem; }
 #approvePrivacy, #prepareAnalysis, #approveAnalysis > button, #workbookPanel > .actions { margin-top: 1rem; }
+
+.paginator { justify-content: flex-end; margin-top: .65rem; }

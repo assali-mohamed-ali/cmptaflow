@@ -141,6 +141,31 @@ const assistantErrors = {
 };
 const stageLabel = (value) => stages[value] || value;
 
+const pageSize = 25;
+const pageNumbers = new Map();
+
+function pageRows(id, rows, rerender) {
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const page = Math.min(pageNumbers.get(id) || 1, pageCount);
+  pageNumbers.set(id, page);
+  const controls = byId(id + "Pages");
+  controls.hidden = pageCount < 2;
+  const previous = control("Précédent", () => turn(-1));
+  const next = control("Suivant", () => turn(1));
+  previous.disabled = page === 1;
+  next.disabled = page === pageCount;
+  const summary = element("span", `Page ${page} sur ${pageCount}`);
+  summary.setAttribute("role", "status");
+  summary.tabIndex = -1;
+  controls.replaceChildren(previous, summary, next);
+  function turn(offset) {
+    pageNumbers.set(id, page + offset);
+    rerender();
+    controls.querySelector('[role="status"]').focus();
+  }
+  return rows.slice((page - 1) * pageSize, page * pageSize);
+}
+
 function workflowView(state) {
   if (["intake", "review"].includes(state)) return "documents";
   if (["fraud_review", "fraud_complete"].includes(state)) return "fraud";
@@ -169,9 +194,10 @@ function renderCases() {
   const sort = byId("caseSort").value;
   if (sort === "company") visible.sort((a, b) => a.company_name.localeCompare(b.company_name, "fr"));
   if (sort === "period") visible.sort((a, b) => b.period.localeCompare(a.period));
-  byId("caseTable").replaceChildren(visible.length ? table(
+  const page = pageRows("caseTable", visible, renderCases);
+  byId("caseTable").replaceChildren(page.length ? table(
     ["Société", "Période", "Pièces", "Vérifiées", "Alertes", "État", "Dernière activité", "Rapport"],
-    visible.map((item) => [
+    page.map((item) => [
       control(item.company_name, () => chooseCase(item.id)), item.period, item.document_count,
       `${item.verified_count}/${item.document_count}`, item.findings ?? "—", stageLabel(item.state),
       dateLabel(item.last_activity), reportStates.has(item.state) ? (item.state === "released" ? "Disponible" : "En attente") : "—",
@@ -211,7 +237,10 @@ function renderDashboard() {
 }
 byId("pendingLink").addEventListener("click", run(() => navigate("dashboard")));
 for (const id of ["caseSearch", "caseSort", "companyFilter", "periodFilter", "caseStatusFilter"]) {
-  byId(id).addEventListener("input", renderCases);
+  byId(id).addEventListener("input", () => {
+    pageNumbers.delete("caseTable");
+    renderCases();
+  });
 }
 
 
@@ -415,6 +444,8 @@ async function openCase(id) {
   privacyReview = privacyView;
   workbook = workbookView;
   if (previous?.id !== id) {
+    pageNumbers.delete("invoices");
+    pageNumbers.delete("audit");
     byId("upload").reset();
     byId("uploadResults").replaceChildren();
   }
@@ -488,9 +519,10 @@ function renderDocuments() {
   if (!selectedCase) return;
   const query = byId("documentSearch").value.toLocaleLowerCase().trim();
   const status = byId("documentStatus").value;
-  const invoices = selectedCase.invoices.filter((invoice) =>
+  const matching = selectedCase.invoices.filter((invoice) =>
     (!status || invoice.verified === (status === "verified")) &&
     [invoice.filename, invoice.reference, invoice.supplier].some((value) => (value || "").toLocaleLowerCase().includes(query)));
+  const invoices = pageRows("invoices", matching, renderDocuments);
   if (!invoices.length) {
     byId("invoices").replaceChildren(element("p", query || status ? "Aucune facture ne correspond." : "Les factures importées apparaîtront ici.", "muted"));
     return;
@@ -510,8 +542,12 @@ function renderDocuments() {
   }
   byId("invoices").replaceChildren(grid);
 }
-byId("documentSearch").addEventListener("input", renderDocuments);
-byId("documentStatus").addEventListener("change", renderDocuments);
+for (const id of ["documentSearch", "documentStatus"]) {
+  byId(id).addEventListener("input", () => {
+    pageNumbers.delete("invoices");
+    renderDocuments();
+  });
+}
 byId("assistantDocs").addEventListener("click", run(() => navigate("documents")));
 byId("assistantAnalysis").addEventListener("click", run(() => navigate("analysis")));
 
@@ -1240,9 +1276,10 @@ function renderAudit() {
   const kind = byId("auditKind").value;
   const rows = auditEvents.filter((event) => (!kind || eventSource(event.event) === kind)
     && [event.actor, operationLabel(event.event), event.subject, event.digest].some((value) => (value || "").toLowerCase().includes(query)));
-  byId("audit").replaceChildren(rows.length ? table(
+  const page = pageRows("audit", rows, renderAudit);
+  byId("audit").replaceChildren(page.length ? table(
     ["Date", "Origine", "Acteur", "Opération", "Référence", "Empreinte"],
-    rows.map((event) => [
+    page.map((event) => [
       dateLabel(event.at), {agent: "Assistant", system: "Système", expert: "Expert"}[eventSource(event.event)],
       event.actor, operationLabel(event.event), event.subject, event.digest,
     ]),
@@ -1256,8 +1293,12 @@ async function loadAudit() {
   recentActivity(auditEvents);
 }
 byId("showAudit").addEventListener("click", run(loadAudit));
-byId("auditSearch").addEventListener("input", renderAudit);
-byId("auditKind").addEventListener("change", renderAudit);
+for (const id of ["auditSearch", "auditKind"]) {
+  byId(id).addEventListener("input", () => {
+    pageNumbers.delete("audit");
+    renderAudit();
+  });
+}
 byId("clarify").addEventListener("submit", run(async (event) => {
   const button = event.target.querySelector("button");
   button.disabled = true;

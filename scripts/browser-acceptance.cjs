@@ -185,6 +185,9 @@ async function main() {
     await nav("audit");
     await page.locator("#audit tbody tr").first().waitFor();
     await shot("16-audit");
+    await page.locator("#auditPages").getByRole("button", {name: "Suivant"}).click();
+    await page.locator("#auditPages").getByRole("status").filter({hasText: /Page 2 sur/}).waitFor();
+    await page.locator("#auditPages").getByRole("button", {name: "Précédent"}).click();
     await nav("settings");
     await page.getByText("État des services").waitFor();
     await shot("17-settings");

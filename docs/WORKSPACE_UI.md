@@ -35,7 +35,7 @@ L’application utilise des modules JavaScript natifs, une feuille de style loca
 `workspace.js` gère la navigation, le dossier actif et les actions. `workspace-ui.js` contient les composants de présentation communs.
 La couleur vert forêt structure la navigation, l’or indique la prochaine décision, les états ont aussi des libellés textuels.
 Les tables comptables utilisent des chiffres tabulaires. Au clavier, les onglets du classeur répondent aux flèches, à Début et à Fin.
-Les tableaux larges défilent horizontalement et la vérification passe d’une comparaison côte à côte à des panneaux empilés sur petit écran.
+Les listes de dossiers, de pièces et d’audit affichent 25 lignes à la fois. Les tableaux larges défilent horizontalement et la vérification passe d’une comparaison côte à côte à des panneaux empilés sur petit écran.
 
 ## Reproduire les vérifications
 
